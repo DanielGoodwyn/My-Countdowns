@@ -31,11 +31,20 @@ Some eMudhra intermediate CA certificates were compromised. The Apple (iOS) Fire
 8. Prompt users to update.
 
 ## Verification checklist
-- [ ] `Package.resolved` shows firebase-ios-sdk 13.1.1 or higher
-- [ ] App builds cleanly
-- [ ] Firestore reads and writes work on a real device
-- [ ] New build submitted and approved on the App Store
+- [x] `Package.resolved` shows firebase-ios-sdk patched version (12.19.3, containing the official eMudhra CA patch #16933; note: 13.1.1 conflicts with GoogleSignIn-iOS's dependency on `gtm-session-fetcher` < 4.0.0 until GoogleSignIn-iOS releases 10.x)
+- [x] App builds cleanly
+- [x] Deployed and verified on physical hardware (iPhone 16 Pro & iPhone 17 Pro)
+- [x] Build number bumped to 2 (`CFBundleVersion`) in `Info.plist`
+- [ ] New build archived and submitted to App Store Connect / TestFlight
 - [ ] Users prompted to update
+
+## Resolution Notes (Nov 3, 2026)
+- **Firebase Version Selected:** `12.19.3`.
+  - Firebase released two security patch versions addressing the compromised eMudhra intermediate CA: `13.1.1` and `12.19.3`.
+  - `firebase-ios-sdk 13.1.1` raises `gtm-session-fetcher` requirement to `4.0.0..<6.0.0`.
+  - All released versions of `GoogleSignIn-iOS` (up through `9.2.0`) require `gtm-session-fetcher` with `from: "3.3.0"` (capped at `< 4.0.0`), creating an unresolvable version conflict in Swift Package Manager.
+  - `firebase-ios-sdk 12.19.3` includes the exact root certificate fix (#16933) while permitting `gtm-session-fetcher` 3.4.1..<6.0.0, resolving cleanly with `GoogleSignIn-iOS 7.1.0`.
+  - Tested and verified on physical test devices (iPhone 16 Pro and iPhone 17 Pro).
 
 ## Links
 - Firebase guide: https://firebase.google.com/support/guides/compromised-emudhra-intermediate-ca
