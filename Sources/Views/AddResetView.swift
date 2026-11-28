@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 import PhotosUI
+import UniformTypeIdentifiers
 
 struct AddResetView: View {
     @Environment(\.modelContext) private var modelContext
@@ -20,6 +21,7 @@ struct AddResetView: View {
     @State private var relativeMinutes: Int = 0
     
     @State private var photosSelection: PhotosPickerItem? = nil
+    @State private var isShowingFileImporter: Bool = false
     @State private var imageData: Data?
     
     init(itemToEdit: ResetItem? = nil) {
@@ -113,36 +115,95 @@ struct AddResetView: View {
                 }
                 
                 Section(header: Text("Logo / Image")) {
+                    HStack {
+                        Text("Logo Preview")
+                        Spacer()
+                        if let imageData = imageData, let uiImage = UIImage(data: imageData) {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: 40, height: 40)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                        } else {
+                            Image(systemName: "photo")
+                                .foregroundColor(.gray)
+                        }
+                    }
+                    
+                    Button {
+                        isShowingFileImporter = true
+                    } label: {
+                        HStack {
+                            Label("Choose Image File…", systemImage: "folder")
+                            Spacer()
+                        }
+                    }
+                    
                     PhotosPicker(selection: $photosSelection, matching: .images, photoLibrary: .shared()) {
                         HStack {
-                            Text("Select Logo")
+                            Label("Choose from Photos…", systemImage: "photo.on.rectangle")
                             Spacer()
-                            if let imageData = imageData, let uiImage = UIImage(data: imageData) {
-                                Image(uiImage: uiImage)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .frame(width: 40, height: 40)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                            } else {
-                                Image(systemName: "photo")
-                                    .foregroundColor(.gray)
-                            }
                         }
                     }
                     .onChange(of: photosSelection) { oldItem, newItem in
                         Task {
                             if let data = try? await newItem?.loadTransferable(type: Data.self) {
-                                imageData = data
+                                await MainActor.run {
+                                    processSelectedImageData(data)
+                                }
                             }
                         }
                     }
                     
                     if imageData != nil {
-                        Button("Remove Logo", role: .destructive) {
+                        Button(role: .destructive) {
                             imageData = nil
                             photosSelection = nil
+                        } label: {
+                            HStack {
+                                Label("Remove Logo", systemImage: "trash")
+                                Spacer()
+                            }
                         }
                     }
+                }
+                .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
+                    if let provider = providers.first {
+                        if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                                if let data = data {
+                                    DispatchQueue.main.async {
+                                        processSelectedImageData(data)
+                                    }
+                                }
+                            }
+                            return true
+                        } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                            _ = provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                                var targetUrl: URL? = nil
+                                if let url = item as? URL {
+                                    targetUrl = url
+                                } else if let urlData = item as? Data {
+                                    targetUrl = URL(dataRepresentation: urlData, relativeTo: nil)
+                                }
+                                if let url = targetUrl {
+                                    let didStart = url.startAccessingSecurityScopedResource()
+                                    defer {
+                                        if didStart {
+                                            url.stopAccessingSecurityScopedResource()
+                                        }
+                                    }
+                                    if let data = try? Data(contentsOf: url) {
+                                        DispatchQueue.main.async {
+                                            processSelectedImageData(data)
+                                        }
+                                    }
+                                }
+                            }
+                            return true
+                        }
+                    }
+                    return false
                 }
                 
                 if let item = itemToEdit {
@@ -176,7 +237,48 @@ struct AddResetView: View {
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            .fileImporter(
+                isPresented: $isShowingFileImporter,
+                allowedContentTypes: [.image]
+            ) { result in
+                switch result {
+                case .success(let url):
+                    let didStart = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if didStart {
+                            url.stopAccessingSecurityScopedResource()
+                        }
+                    }
+                    if let data = try? Data(contentsOf: url) {
+                        processSelectedImageData(data)
+                    }
+                case .failure(let error):
+                    print("Error selecting image file: \(error.localizedDescription)")
+                }
+            }
         }
+    }
+    
+    private func processSelectedImageData(_ data: Data) {
+        guard let uiImage = UIImage(data: data) else { return }
+        let maxDimension: CGFloat = 512
+        if uiImage.size.width > maxDimension || uiImage.size.height > maxDimension {
+            let ratio = min(maxDimension / uiImage.size.width, maxDimension / uiImage.size.height)
+            let newSize = CGSize(width: max(1, uiImage.size.width * ratio),
+                                 height: max(1, uiImage.size.height * ratio))
+            let renderer = UIGraphicsImageRenderer(size: newSize)
+            let resized = renderer.image { _ in
+                uiImage.draw(in: CGRect(origin: .zero, size: newSize))
+            }
+            if let compressedData = resized.jpegData(compressionQuality: 0.8) ?? resized.pngData() {
+                self.imageData = compressedData
+            } else {
+                self.imageData = data
+            }
+        } else {
+            self.imageData = data
+        }
+        self.photosSelection = nil
     }
     
     private func save() {

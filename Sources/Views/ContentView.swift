@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import FirebaseAuth
 import PhotosUI
+import UniformTypeIdentifiers
 
 enum SortOption: String, CaseIterable, Identifiable {
     case soonestAsc = "Soonest First"
@@ -23,6 +24,7 @@ struct ContentView: View {
     @State private var isAddingProfile = false
     @State private var newAuthInstance: FirebaseAuth.Auth?
     @State private var isShowingPhotoPicker = false
+    @State private var isShowingFileImporter = false
     @State private var profileToChangePhoto: String?
     @State private var photosSelection: PhotosUI.PhotosPickerItem? = nil
     @State private var isShowingColorPicker = false
@@ -75,10 +77,18 @@ struct ContentView: View {
                                         Button(action: {
                                             if let appName = profile.appName as String? {
                                                 profileToChangePhoto = appName
+                                                isShowingFileImporter = true
+                                            }
+                                        }) {
+                                            Label("Change Photo from File…", systemImage: "folder")
+                                        }
+                                        Button(action: {
+                                            if let appName = profile.appName as String? {
+                                                profileToChangePhoto = appName
                                                 isShowingPhotoPicker = true
                                             }
                                         }) {
-                                            Label("Change Photo", systemImage: "photo")
+                                            Label("Change Photo from Photos…", systemImage: "photo.on.rectangle")
                                         }
                                         Button(action: {
                                             if let appName = profile.appName as String? {
@@ -238,6 +248,28 @@ struct ContentView: View {
                 }
             }
             .photosPicker(isPresented: $isShowingPhotoPicker, selection: $photosSelection, matching: .images)
+            .fileImporter(
+                isPresented: $isShowingFileImporter,
+                allowedContentTypes: [.image]
+            ) { result in
+                if let appName = profileToChangePhoto {
+                    switch result {
+                    case .success(let url):
+                        let didStart = url.startAccessingSecurityScopedResource()
+                        defer {
+                            if didStart {
+                                url.stopAccessingSecurityScopedResource()
+                            }
+                        }
+                        if let data = try? Data(contentsOf: url), UIImage(data: data) != nil {
+                            FirestoreManager.shared.updateProfilePhoto(data: data, profileId: appName)
+                        }
+                    case .failure(let error):
+                        print("Error selecting profile photo file: \(error.localizedDescription)")
+                    }
+                    profileToChangePhoto = nil
+                }
+            }
             .onChange(of: photosSelection) { _, newItem in
                 if let appName = profileToChangePhoto {
                     Task {
