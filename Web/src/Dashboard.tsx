@@ -28,7 +28,18 @@ interface ColorSwatch {
 const formatHex = (hex: string) => hex.startsWith('#') ? hex : '#' + hex;
 
 const formatTimeLeft = (timestamp: number, now: number = Date.now()) => {
-  if (now >= timestamp) return 'Countdown complete!';
+  if (now >= timestamp) {
+    const elapsed = now - timestamp;
+    const d = Math.floor(elapsed / (1000 * 60 * 60 * 24));
+    const h = Math.floor((elapsed % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const m = Math.floor((elapsed % (1000 * 60 * 60)) / (1000 * 60));
+
+    const parts: string[] = [];
+    if (d > 0) parts.push(`${d}d`);
+    if (h > 0) parts.push(`${h}h`);
+    parts.push(`${m}m`);
+    return `-${parts.join(' ')}`;
+  }
 
   // Add 59999ms to prevent off-by-one truncations
   const diff = timestamp - now + 59999;

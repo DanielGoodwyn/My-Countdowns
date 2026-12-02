@@ -490,14 +490,17 @@ fun CountdownRow(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    var timeLeft by remember { mutableStateOf(calculateTimeLeft(item.resetTime)) }
+    var nowMs by remember(item.resetTime) { mutableStateOf(System.currentTimeMillis()) }
     
     LaunchedEffect(item.resetTime) {
         while (true) {
-            timeLeft = calculateTimeLeft(item.resetTime)
+            nowMs = System.currentTimeMillis()
             delay(1000)
         }
     }
+    
+    val isPast = nowMs >= item.resetTime
+    val timeLeft = calculateTimeLeft(item.resetTime, nowMs)
     
     val hexString = if (item.hexColor.startsWith("#")) item.hexColor else "#${item.hexColor}"
     val bgColor = try {
@@ -593,7 +596,7 @@ fun CountdownRow(
                     text = timeLeft,
                     fontWeight = FontWeight.Medium,
                     fontSize = 14.sp,
-                    color = if (item.resetTime > System.currentTimeMillis()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                    color = if (isPast) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 )
 
                 if (item.tags.isNotEmpty()) {
@@ -700,9 +703,19 @@ fun decodeBase64ToImageBitmap(base64Str: String): androidx.compose.ui.graphics.I
     }
 }
 
-fun calculateTimeLeft(resetTimeMs: Long): String {
-    val now = System.currentTimeMillis()
-    if (now >= resetTimeMs) return "Countdown complete!"
+fun calculateTimeLeft(resetTimeMs: Long, now: Long = System.currentTimeMillis()): String {
+    if (now >= resetTimeMs) {
+        val elapsed = now - resetTimeMs
+        val days = elapsed / (1000 * 60 * 60 * 24)
+        val hours = (elapsed / (1000 * 60 * 60)) % 24
+        val mins = (elapsed / (1000 * 60)) % 60
+
+        val parts = mutableListOf<String>()
+        if (days > 0) parts.add("${days}d")
+        if (hours > 0) parts.add("${hours}h")
+        parts.add("${mins}m")
+        return "-" + parts.joinToString(" ")
+    }
     
     val diff = resetTimeMs - now + 59999
     val days = diff / (1000 * 60 * 60 * 24)

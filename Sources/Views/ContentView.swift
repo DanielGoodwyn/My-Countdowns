@@ -724,9 +724,10 @@ struct ResetItemRow: View {
     var onDelete: (() -> Void)? = nil
     var onEditTag: ((String) -> Void)? = nil
     @State private var timeRemaining: String = ""
+    @State private var isPast: Bool = false
     
-    // A timer to update the countdown every minute
-    let timer = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+    // Check every second so minute transitions and zero-crossings update promptly
+    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     
     var body: some View {
         VStack(spacing: 0) {
@@ -789,7 +790,7 @@ struct ResetItemRow: View {
                         Text(timeRemaining)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundColor(item.resetTime > Date() ? .primary : .red)
+                            .foregroundColor(isPast ? .red : .primary)
                         
                         if !item.tagList.isEmpty {
                             ScrollView(.horizontal, showsIndicators: false) {
@@ -852,6 +853,9 @@ struct ResetItemRow: View {
         .onAppear {
             updateTimeRemaining()
         }
+        .onChange(of: item.resetTime) { _, _ in
+            updateTimeRemaining()
+        }
         .onReceive(timer) { _ in
             updateTimeRemaining()
         }
@@ -859,18 +863,34 @@ struct ResetItemRow: View {
     
     private func updateTimeRemaining() {
         let now = Date()
-        if now >= item.resetTime {
-            timeRemaining = "Countdown complete!"
-            return
+        let past = now >= item.resetTime
+        let newText: String
+        
+        if past {
+            let elapsed = max(0, Int(now.timeIntervalSince(item.resetTime)))
+            let d = elapsed / 86400
+            let h = (elapsed % 86400) / 3600
+            let m = (elapsed % 3600) / 60
+            var parts: [String] = []
+            if d > 0 { parts.append("\(d)d") }
+            if h > 0 { parts.append("\(h)h") }
+            parts.append("\(m)m")
+            newText = "-" + parts.joined(separator: " ")
+        } else {
+            let adjustedResetTime = item.resetTime.addingTimeInterval(59)
+            let components = Calendar.current.dateComponents([.day, .hour, .minute], from: now, to: adjustedResetTime)
+            var parts: [String] = []
+            if let d = components.day, d > 0 { parts.append("\(d)d") }
+            if let h = components.hour, h > 0 { parts.append("\(h)h") }
+            if let m = components.minute, m >= 0 { parts.append("\(m)m") }
+            newText = parts.joined(separator: " ") + " left"
         }
         
-        let adjustedResetTime = item.resetTime.addingTimeInterval(59)
-        let components = Calendar.current.dateComponents([.day, .hour, .minute], from: now, to: adjustedResetTime)
-        var parts: [String] = []
-        if let d = components.day, d > 0 { parts.append("\(d)d") }
-        if let h = components.hour, h > 0 { parts.append("\(h)h") }
-        if let m = components.minute, m >= 0 { parts.append("\(m)m") } // show 0m if less than an hour
-            
-        timeRemaining = parts.joined(separator: " ") + " left"
+        if timeRemaining != newText {
+            timeRemaining = newText
+        }
+        if isPast != past {
+            isPast = past
+        }
     }
 }
