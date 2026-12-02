@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -51,13 +52,15 @@ fun EditCountdownDialog(
     onSave: (ResetItem) -> Unit,
     onDelete: ((ResetItem) -> Unit)? = null,
     onSaveSwatch: ((ColorSwatch) -> Unit)? = null,
-    onDeleteSwatch: ((ColorSwatch) -> Unit)? = null
+    onDeleteSwatch: ((ColorSwatch) -> Unit)? = null,
+    onRenameTag: ((oldTag: String, newTag: String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var name by remember { mutableStateOf(item?.name ?: "") }
     var url by remember { mutableStateOf(item?.url ?: "") }
     var selectedTags by remember { mutableStateOf(item?.tags ?: emptyList()) }
     var newTagText by remember { mutableStateOf("") }
+    var tagBeingEdited by remember { mutableStateOf<String?>(null) }
     var hexColor by remember { mutableStateOf(item?.hexColor ?: "#2196F3") }
     var selectedProfileId by remember { mutableStateOf(item?.profileId ?: profiles.firstOrNull()?.appName ?: "") }
     var imageDataBase64 by remember { mutableStateOf(item?.imageDataBase64) }
@@ -130,6 +133,31 @@ fun EditCountdownDialog(
         )
     }
 
+    if (tagBeingEdited != null) {
+        val oldTag = tagBeingEdited!!
+        RenameTagDialog(
+            oldTag = oldTag,
+            onDismiss = { tagBeingEdited = null },
+            onSave = { newTag ->
+                val trimmed = newTag.trim()
+                if (trimmed.isNotEmpty() && trimmed != oldTag) {
+                    onRenameTag?.invoke(oldTag, trimmed)
+                    if (selectedTags.contains(oldTag)) {
+                        val updated = mutableListOf<String>()
+                        for (t in selectedTags) {
+                            val mapped = if (t == oldTag) trimmed else t
+                            if (updated.none { it.equals(mapped, ignoreCase = true) }) {
+                                updated.add(mapped)
+                            }
+                        }
+                        selectedTags = updated
+                    }
+                }
+                tagBeingEdited = null
+            }
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (item == null) "New Countdown" else "Edit Countdown") },
@@ -196,18 +224,30 @@ fun EditCountdownDialog(
                 if (selectedTags.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(selectedTags) { tag ->
-                            InputChip(
-                                selected = true,
-                                onClick = { selectedTags = selectedTags.filterNot { it == tag } },
-                                label = { Text(tag, fontSize = 12.sp) },
-                                trailingIcon = {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .combinedClickable(
+                                        onClick = { selectedTags = selectedTags.filterNot { it == tag } },
+                                        onLongClick = { tagBeingEdited = tag }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(tag, fontSize = 12.sp)
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Remove $tag",
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
-                            )
+                            }
                         }
                     }
                 }
@@ -240,24 +280,37 @@ fun EditCountdownDialog(
                     selectedTags.none { it.equals(tag, ignoreCase = true) }
                 }
                 if (availableExistingTags.isNotEmpty()) {
-                    Text("Existing Tags", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Existing Tags (long-press to rename)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(availableExistingTags) { tag ->
-                            AssistChip(
-                                onClick = {
-                                    if (selectedTags.none { it.equals(tag, ignoreCase = true) }) {
-                                        selectedTags = selectedTags + tag
-                                    }
-                                },
-                                label = { Text(tag, fontSize = 12.sp) },
-                                leadingIcon = {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (selectedTags.none { it.equals(tag, ignoreCase = true) }) {
+                                                selectedTags = selectedTags + tag
+                                            }
+                                        },
+                                        onLongClick = { tagBeingEdited = tag }
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Icon(
                                         Icons.Default.Add,
                                         contentDescription = null,
                                         modifier = Modifier.size(14.dp)
                                     )
+                                    Text(tag, fontSize = 12.sp)
                                 }
-                            )
+                            }
                         }
                     }
                 }

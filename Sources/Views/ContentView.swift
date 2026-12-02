@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var searchText = ""
     @FocusState private var isSearchFieldFocused: Bool
     @State private var selectedTagFilters: Set<String> = []
+    @State private var tagBeingEdited: IdentifiableTag? = nil
 
     var visibleProfileItems: [ResetItem] {
         items.filter { item in
@@ -175,23 +176,33 @@ struct ContentView: View {
                                 } else {
                                     ForEach(availableTags, id: \.self) { tag in
                                         let isSelected = selectedTagFilters.contains(tag)
-                                        Button(action: {
-                                            if isSelected {
-                                                selectedTagFilters.remove(tag)
-                                            } else {
-                                                selectedTagFilters.insert(tag)
+                                        Text(tag)
+                                            .font(.caption)
+                                            .fontWeight(.medium)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(isSelected ? Color.blue : Color(UIColor.tertiarySystemGroupedBackground))
+                                            .foregroundColor(isSelected ? .white : .primary)
+                                            .clipShape(Capsule())
+                                            .contentShape(Capsule())
+                                            .onTapGesture {
+                                                if isSelected {
+                                                    selectedTagFilters.remove(tag)
+                                                } else {
+                                                    selectedTagFilters.insert(tag)
+                                                }
                                             }
-                                        }) {
-                                            Text(tag)
-                                                .font(.caption)
-                                                .fontWeight(.medium)
-                                                .padding(.horizontal, 10)
-                                                .padding(.vertical, 5)
-                                                .background(isSelected ? Color.blue : Color(UIColor.tertiarySystemGroupedBackground))
-                                                .foregroundColor(isSelected ? .white : .primary)
-                                                .clipShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
+                                            .onLongPressGesture(minimumDuration: 0.9) {
+                                                tagBeingEdited = IdentifiableTag(name: tag)
+                                            }
+                                            .contextMenu {
+                                                Button {
+                                                    tagBeingEdited = IdentifiableTag(name: tag)
+                                                } label: {
+                                                    Label("Edit Tag", systemImage: "pencil")
+                                                }
+                                            }
+                                            .help("Click to filter • Right-click or hold 1s to rename")
                                     }
                                 }
                             }
@@ -370,6 +381,8 @@ struct ContentView: View {
                                     itemToEdit = item
                                 }, onDelete: {
                                     deleteItem(item)
+                                }, onEditTag: { tag in
+                                    tagBeingEdited = IdentifiableTag(name: tag)
                                 })
                                     .contextMenu {
                                         Button {
@@ -514,6 +527,21 @@ struct ContentView: View {
             .sheet(item: $itemToEdit) { item in
                 AddResetView(itemToEdit: item)
             }
+            .sheet(item: $tagBeingEdited) { tagObj in
+                RenameTagSheet(oldTag: tagObj.name) { newTag in
+                    let trimmed = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && trimmed != tagObj.name {
+                        FirestoreManager.shared.renameTag(oldTag: tagObj.name, newTag: trimmed, items: items, modelContext: modelContext)
+                        if selectedTagFilters.contains(tagObj.name) {
+                            selectedTagFilters.remove(tagObj.name)
+                            selectedTagFilters.insert(trimmed)
+                        }
+                    }
+                    tagBeingEdited = nil
+                } onCancel: {
+                    tagBeingEdited = nil
+                }
+            }
             .onAppear {
                 startAllListeners()
             }
@@ -550,10 +578,118 @@ struct ContentView: View {
     }
 }
 
+struct IdentifiableTag: Identifiable {
+    var id: String { name }
+    let name: String
+}
+
+struct RenameTagSheet: View {
+    let oldTag: String
+    let onSave: (String) -> Void
+    let onCancel: () -> Void
+    
+    @State private var editedTag: String
+    @FocusState private var isFocused: Bool
+    
+    init(oldTag: String, onSave: @escaping (String) -> Void, onCancel: @escaping () -> Void) {
+        self.oldTag = oldTag
+        self.onSave = onSave
+        self.onCancel = onCancel
+        _editedTag = State(initialValue: oldTag)
+    }
+    
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                TextField("Tag name", text: $editedTag)
+                    .textFieldStyle(.roundedBorder)
+                    .focused($isFocused)
+                    .textInputAutocapitalization(.never)
+                    .onSubmit {
+                        let trimmed = editedTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmed.isEmpty {
+                            onSave(trimmed)
+                        }
+                    }
+                
+                Text("Updates all countdowns tagged \"\(oldTag)\".")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                
+                HStack(spacing: 12) {
+                    Spacer()
+                    Button {
+                        onCancel()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "xmark")
+                            Text("Cancel")
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color(UIColor.tertiarySystemFill))
+                        .foregroundColor(.primary)
+                        .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    
+                    Button {
+                        onSave(editedTag)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text("💾")
+                            Text("Save")
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.blue.opacity(0.4) : Color.blue)
+                        .foregroundColor(.white)
+                        .cornerRadius(8)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .keyboardShortcut(.defaultAction)
+                }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Edit Tag")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        onCancel()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .help("Cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        onSave(editedTag)
+                    } label: {
+                        Text("💾")
+                    }
+                    .disabled(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .help("Save Tag")
+                }
+            }
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    isFocused = true
+                }
+            }
+        }
+        .presentationDetents([.height(220)])
+    }
+}
+
 struct ResetItemRow: View {
     let item: ResetItem
     var onEdit: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    var onEditTag: ((String) -> Void)? = nil
     @State private var timeRemaining: String = ""
     
     // A timer to update the countdown every minute
@@ -637,6 +773,13 @@ struct ResetItemRow: View {
                                         .padding(.vertical, 2)
                                         .background(Color.primary.opacity(0.1))
                                         .clipShape(Capsule())
+                                        .contextMenu {
+                                            Button {
+                                                onEditTag?(tag)
+                                            } label: {
+                                                Label("Edit Tag", systemImage: "pencil")
+                                            }
+                                        }
                                     }
                                 }
                             }

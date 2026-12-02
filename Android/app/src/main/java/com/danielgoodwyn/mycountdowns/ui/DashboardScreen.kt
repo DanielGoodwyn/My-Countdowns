@@ -60,6 +60,29 @@ fun DashboardScreen(
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedTagFilters by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var tagBeingEdited by remember { mutableStateOf<String?>(null) }
+
+    val handleRenameTag: (String, String) -> Unit = { oldTag, newTag ->
+        val trimmed = newTag.trim()
+        if (trimmed.isNotEmpty() && trimmed != oldTag) {
+            viewModel.renameTag(oldTag, trimmed)
+            if (selectedTagFilters.contains(oldTag)) {
+                selectedTagFilters = (selectedTagFilters - oldTag) + trimmed
+            }
+        }
+    }
+
+    if (tagBeingEdited != null) {
+        val oldTag = tagBeingEdited!!
+        RenameTagDialog(
+            oldTag = oldTag,
+            onDismiss = { tagBeingEdited = null },
+            onSave = { newTag ->
+                handleRenameTag(oldTag, newTag)
+                tagBeingEdited = null
+            }
+        )
+    }
 
     val allExistingTags = remember(items) {
         items.flatMap { it.tags }
@@ -105,7 +128,8 @@ fun DashboardScreen(
                 isCreatingNew = false
             },
             onSaveSwatch = { viewModel.saveSwatch(it) },
-            onDeleteSwatch = { viewModel.deleteSwatch(it) }
+            onDeleteSwatch = { viewModel.deleteSwatch(it) },
+            onRenameTag = handleRenameTag
         )
     }
 
@@ -313,17 +337,31 @@ fun DashboardScreen(
                     } else {
                         items(visibleTags) { tag ->
                             val isSelected = selectedTagFilters.contains(tag)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    selectedTagFilters = if (isSelected) {
-                                        selectedTagFilters - tag
-                                    } else {
-                                        selectedTagFilters + tag
-                                    }
-                                },
-                                label = { Text(tag, fontSize = 12.sp) }
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+                                contentColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                border = if (isSelected) null else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            selectedTagFilters = if (isSelected) {
+                                                selectedTagFilters - tag
+                                            } else {
+                                                selectedTagFilters + tag
+                                            }
+                                        },
+                                        onLongClick = { tagBeingEdited = tag }
+                                    )
+                            ) {
+                                Text(
+                                    text = tag,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -369,6 +407,7 @@ fun DashboardScreen(
                             onMoveUp = if (isCustomOrder && index > 0) { { viewModel.moveItem(index, index - 1, sortedItems) } } else null,
                             onMoveDown = if (isCustomOrder && index < sortedItems.size - 1) { { viewModel.moveItem(index, index + 1, sortedItems) } } else null,
                             onDelete = { viewModel.deleteItem(sortedItems[index]) },
+                            onEditTag = { tag -> tagBeingEdited = tag },
                             onClick = { editingItem = sortedItems[index] }
                         )
                     }
@@ -439,6 +478,7 @@ fun ProfileAvatar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CountdownRow(
     item: ResetItem,
@@ -446,6 +486,7 @@ fun CountdownRow(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    onEditTag: ((String) -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -569,6 +610,10 @@ fun CountdownRow(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(50))
                                     .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    .combinedClickable(
+                                        onClick = { onClick() },
+                                        onLongClick = { onEditTag?.invoke(tag) }
+                                    )
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -600,6 +645,62 @@ fun CountdownRow(
         
         Box(modifier = Modifier.fillMaxWidth().height(4.dp).background(bgColor))
     }
+}
+
+@Composable
+fun RenameTagDialog(
+    oldTag: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var editedTag by remember(oldTag) { mutableStateOf(oldTag) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Edit Tag")
+                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Cancel")
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = editedTag,
+                    onValueChange = { editedTag = it },
+                    label = { Text("Tag name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "Updates all countdowns tagged \"$oldTag\".",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Cancel")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(editedTag) },
+                enabled = editedTag.isNotBlank()
+            ) {
+                Text("💾 Save")
+            }
+        }
+    )
 }
 
 fun decodeBase64ToImageBitmap(base64Str: String): androidx.compose.ui.graphics.ImageBitmap? {

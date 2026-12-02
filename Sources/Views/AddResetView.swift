@@ -14,6 +14,7 @@ struct AddResetView: View {
     @State private var url: String
     @State private var selectedTags: [String]
     @State private var newTagText: String = ""
+    @State private var tagBeingEdited: IdentifiableTag? = nil
     @State private var selectedColor: Color
     @State private var selectedProfileId: String
     
@@ -104,23 +105,37 @@ struct AddResetView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(selectedTags, id: \.self) { tag in
-                                    Button {
-                                        selectedTags.removeAll { $0 == tag }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(tag)
-                                                .font(.caption)
-                                                .fontWeight(.medium)
-                                            Image(systemName: "xmark.circle.fill")
-                                                .font(.caption2)
-                                        }
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(Color.blue)
-                                        .foregroundColor(.white)
-                                        .clipShape(Capsule())
+                                    HStack(spacing: 4) {
+                                        Text(tag)
+                                            .font(.caption)
+                                            .fontWeight(.medium)
+                                        Image(systemName: "xmark.circle.fill")
+                                            .font(.caption2)
                                     }
-                                    .buttonStyle(.borderless)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.blue)
+                                    .foregroundColor(.white)
+                                    .clipShape(Capsule())
+                                    .contentShape(Capsule())
+                                    .onTapGesture {
+                                        selectedTags.removeAll { $0 == tag }
+                                    }
+                                    .onLongPressGesture(minimumDuration: 0.9) {
+                                        tagBeingEdited = IdentifiableTag(name: tag)
+                                    }
+                                    .contextMenu {
+                                        Button {
+                                            tagBeingEdited = IdentifiableTag(name: tag)
+                                        } label: {
+                                            Label("Edit Tag", systemImage: "pencil")
+                                        }
+                                        Button(role: .destructive) {
+                                            selectedTags.removeAll { $0 == tag }
+                                        } label: {
+                                            Label("Remove from Countdown", systemImage: "xmark")
+                                        }
+                                    }
                                 }
                             }
                             .padding(.vertical, 2)
@@ -148,24 +163,33 @@ struct AddResetView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 8) {
                                     ForEach(availableExistingTags, id: \.self) { tag in
-                                        Button {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: "plus")
+                                                .font(.caption2)
+                                            Text(tag)
+                                                .font(.caption)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color(UIColor.tertiarySystemFill))
+                                        .foregroundColor(.primary)
+                                        .clipShape(Capsule())
+                                        .contentShape(Capsule())
+                                        .onTapGesture {
                                             if !selectedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
                                                 selectedTags.append(tag)
                                             }
-                                        } label: {
-                                            HStack(spacing: 4) {
-                                                Image(systemName: "plus")
-                                                    .font(.caption2)
-                                                Text(tag)
-                                                    .font(.caption)
-                                            }
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 5)
-                                            .background(Color(UIColor.tertiarySystemFill))
-                                            .foregroundColor(.primary)
-                                            .clipShape(Capsule())
                                         }
-                                        .buttonStyle(.borderless)
+                                        .onLongPressGesture(minimumDuration: 0.9) {
+                                            tagBeingEdited = IdentifiableTag(name: tag)
+                                        }
+                                        .contextMenu {
+                                            Button {
+                                                tagBeingEdited = IdentifiableTag(name: tag)
+                                            } label: {
+                                                Label("Edit Tag", systemImage: "pencil")
+                                            }
+                                        }
                                     }
                                 }
                                 .padding(.vertical, 2)
@@ -348,6 +372,27 @@ struct AddResetView: View {
                     }
                 case .failure(let error):
                     print("Error selecting image file: \(error.localizedDescription)")
+                }
+            }
+            .sheet(item: $tagBeingEdited) { tagObj in
+                RenameTagSheet(oldTag: tagObj.name) { newTag in
+                    let trimmed = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty && trimmed != tagObj.name {
+                        FirestoreManager.shared.renameTag(oldTag: tagObj.name, newTag: trimmed, items: allItems, modelContext: modelContext)
+                        if selectedTags.contains(tagObj.name) {
+                            var updated: [String] = []
+                            for t in selectedTags {
+                                let mapped = (t == tagObj.name) ? trimmed : t
+                                if !updated.contains(where: { $0.caseInsensitiveCompare(mapped) == .orderedSame }) {
+                                    updated.append(mapped)
+                                }
+                            }
+                            selectedTags = updated
+                        }
+                    }
+                    tagBeingEdited = nil
+                } onCancel: {
+                    tagBeingEdited = nil
                 }
             }
         }

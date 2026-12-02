@@ -173,6 +173,25 @@ class FirestoreManager {
         db.collection("users").document(p.uid).collection("resets").document(item.id.uuidString).delete()
     }
     
+    func renameTag(oldTag: String, newTag: String, items: [ResetItem], modelContext: ModelContext) {
+        let trimmedNew = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedNew.isEmpty, trimmedNew != oldTag else { return }
+        for item in items {
+            let currentTags = item.tagList
+            guard currentTags.contains(oldTag) else { continue }
+            var updated: [String] = []
+            for t in currentTags {
+                let mapped = (t == oldTag) ? trimmedNew : t
+                if !updated.contains(where: { $0.caseInsensitiveCompare(mapped) == .orderedSame }) {
+                    updated.append(mapped)
+                }
+            }
+            item.tags = updated
+            saveItem(item)
+        }
+        try? modelContext.save()
+    }
+    
     // MARK: - Profile Syncing
     func updateProfilePhoto(data: Data, profileId: String) {
         guard let p = MultiProfileManager.shared.profiles.first(where: { $0.appName == profileId }), let app = FirebaseApp.app(name: p.appName) else { return }

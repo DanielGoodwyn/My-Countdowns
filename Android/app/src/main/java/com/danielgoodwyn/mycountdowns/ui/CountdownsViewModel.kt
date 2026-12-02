@@ -59,6 +59,10 @@ class CountdownsViewModel(application: Application) : AndroidViewModel(applicati
     fun deleteItem(item: ResetItem) {
         firestoreManager.deleteItem(item)
     }
+
+    fun renameTag(oldTag: String, newTag: String) {
+        firestoreManager.renameTag(oldTag, newTag)
+    }
     
     fun saveSwatch(swatch: ColorSwatch) {
         firestoreManager.saveSwatch(swatch)

@@ -144,6 +144,23 @@ class FirestoreManager private constructor(private val context: Context) {
         
         db.collection("users").document(profile.uid).collection("resets").document(item.id).delete()
     }
+
+    fun renameTag(oldTag: String, newTag: String) {
+        val trimmedNew = newTag.trim()
+        if (trimmedNew.isEmpty() || trimmedNew == oldTag) return
+
+        val matchingItems = _items.value.filter { it.tags.contains(oldTag) }
+        for (item in matchingItems) {
+            val updatedTags = mutableListOf<String>()
+            for (t in item.tags) {
+                val mapped = if (t == oldTag) trimmedNew else t
+                if (updatedTags.none { it.equals(mapped, ignoreCase = true) }) {
+                    updatedTags.add(mapped)
+                }
+            }
+            saveItem(item.copy(tags = updatedTags))
+        }
+    }
     
     fun startListeningToSwatches() {
         stopListeningToSwatches()

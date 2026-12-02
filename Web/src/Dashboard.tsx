@@ -43,7 +43,7 @@ const formatTimeLeft = (timestamp: number, now: number = Date.now()) => {
   return str + 'left';
 };
 
-function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, moveItem, deleteItem, disableUp, disableDown }: any) {
+function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, moveItem, deleteItem, disableUp, disableDown, onEditTag }: any) {
   const {
     attributes,
     listeners,
@@ -140,6 +140,12 @@ function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, 
               {item.tags.map((tag: string) => (
                 <span
                   key={tag}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onEditTag?.(tag);
+                  }}
+                  title="Right-click to rename tag"
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/10 dark:bg-white/15 text-zinc-800 dark:text-zinc-100"
                 >
                   <Tag size={10} />
@@ -256,9 +262,103 @@ export default function Dashboard() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTagFilters, setSelectedTagFilters] = useState<string[]>([]);
+  const [editingTag, setEditingTag] = useState<string | null>(null);
+  const [editingTagValue, setEditingTagValue] = useState('');
   
   const fileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const tagLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tagLongPressTriggeredRef = useRef(false);
+
+  useEffect(() => {
+    if (!editingTag) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEditingTag(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [editingTag]);
+
+  const openEditTag = (tag: string) => {
+    setEditingTag(tag);
+    setEditingTagValue(tag);
+  };
+
+  const clearTagLongPress = () => {
+    if (tagLongPressTimerRef.current) {
+      clearTimeout(tagLongPressTimerRef.current);
+      tagLongPressTimerRef.current = null;
+    }
+  };
+
+  const getTagPressHandlers = (tag: string, onClickAction: () => void) => ({
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearTagLongPress();
+      openEditTag(tag);
+    },
+    onPointerDown: (e: React.PointerEvent) => {
+      if (e.button === 2) return;
+      tagLongPressTriggeredRef.current = false;
+      clearTagLongPress();
+      tagLongPressTimerRef.current = setTimeout(() => {
+        tagLongPressTriggeredRef.current = true;
+        openEditTag(tag);
+      }, 900);
+    },
+    onPointerUp: clearTagLongPress,
+    onPointerLeave: clearTagLongPress,
+    onPointerCancel: clearTagLongPress,
+    onClick: (e: React.MouseEvent) => {
+      if (tagLongPressTriggeredRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        tagLongPressTriggeredRef.current = false;
+        return;
+      }
+      onClickAction();
+    },
+  });
+
+  const renameTag = async (oldTag: string, rawNewTag: string) => {
+    const newTag = rawNewTag.trim();
+    if (!newTag || newTag === oldTag) {
+      setEditingTag(null);
+      return;
+    }
+
+    const replaceTagInList = (tags: string[]) => {
+      const result: string[] = [];
+      for (const t of tags) {
+        const mapped = t === oldTag ? newTag : t;
+        if (!result.some(existing => existing.toLowerCase() === mapped.toLowerCase())) {
+          result.push(mapped);
+        }
+      }
+      return result;
+    };
+
+    for (const p of profiles) {
+      if (!p.user) continue;
+      const profileItems = itemsByProfile[p.id] || [];
+      const matchingItems = profileItems.filter(item => (item.tags || []).includes(oldTag));
+      if (matchingItems.length === 0) continue;
+
+      const batch = writeBatch(p.db);
+      matchingItems.forEach(item => {
+        const updatedTags = replaceTagInList(item.tags || []);
+        batch.update(doc(p.db, `users/${p.user!.uid}/resets/${item.id}`), { tags: updatedTags });
+      });
+      await batch.commit();
+    }
+
+    setSelectedTagFilters(prev => (prev.includes(oldTag) ? replaceTagInList(prev) : prev));
+    setItemTags(prev => (prev.includes(oldTag) ? replaceTagInList(prev) : prev));
+    setEditingTag(null);
+  };
 
   const visibleTags = useMemo(() => {
     const tagSet = new Set<string>(selectedTagFilters);
@@ -854,8 +954,9 @@ export default function Dashboard() {
                   <button
                     key={tag}
                     type="button"
-                    onClick={() => toggleTagFilter(tag)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap border ${
+                    {...getTagPressHandlers(tag, () => toggleTagFilter(tag))}
+                    title="Click to filter • Right-click or hold 1s to rename"
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap border select-none ${
                       isSelected
                         ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700'
@@ -1046,7 +1147,13 @@ export default function Dashboard() {
               {itemTags.map(tag => (
                 <span
                   key={tag}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-600 text-white"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    openEditTag(tag);
+                  }}
+                  title="Right-click to rename tag"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-600 text-white select-none"
                 >
                   {tag}
                   <button
@@ -1090,8 +1197,9 @@ export default function Dashboard() {
                   <button
                     key={tag}
                     type="button"
-                    onClick={() => toggleTagOnForm(tag)}
-                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors"
+                    {...getTagPressHandlers(tag, () => toggleTagOnForm(tag))}
+                    title="Click to add • Right-click or hold 1s to rename"
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors select-none"
                   >
                     <Plus size={11} />
                     {tag}
@@ -1167,6 +1275,7 @@ export default function Dashboard() {
                   deleteItem={deleteItem}
                   disableUp={index === 0}
                   disableDown={index === sortedItems.length - 1}
+                  onEditTag={openEditTag}
                 />
               ))}
             </SortableContext>
@@ -1192,6 +1301,73 @@ export default function Dashboard() {
           )}
         </div>
       </div>
+
+      {/* Tag Edit Modal */}
+      {editingTag && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+          onClick={() => setEditingTag(null)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              renameTag(editingTag, editingTagValue);
+            }}
+            onClick={e => e.stopPropagation()}
+            className="bg-white dark:bg-zinc-900 rounded-2xl p-6 max-w-sm w-full space-y-5 relative shadow-xl border border-zinc-200 dark:border-zinc-800"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <Tag size={18} />
+                Edit Tag
+              </h2>
+              <button
+                type="button"
+                onClick={() => setEditingTag(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+                title="Cancel (Esc)"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div>
+              <input
+                type="text"
+                value={editingTagValue}
+                autoFocus
+                onChange={e => setEditingTagValue(e.target.value)}
+                placeholder="Tag name"
+                className="w-full bg-zinc-100 dark:bg-zinc-800 rounded-lg px-4 py-2.5 outline-none focus:ring-2 focus:ring-blue-500 text-sm"
+              />
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-2">
+                Updates all countdowns tagged &ldquo;{editingTag}&rdquo;.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-200 dark:border-zinc-800">
+              <button
+                type="button"
+                onClick={() => setEditingTag(null)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-sm font-medium transition-colors"
+                title="Cancel"
+              >
+                <X size={16} />
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!editingTagValue.trim()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-sm font-medium transition-colors shadow-sm"
+                title="Save Tag"
+              >
+                <Save size={16} />
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Swatch Edit Modal */}
       {editingSwatch && (
