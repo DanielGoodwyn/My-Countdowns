@@ -54,6 +54,15 @@ function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, 
   } = useSortable({ id: item.id });
 
   const [now, setNow] = useState(() => Date.now());
+  const cardTagTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cardTagLongPressedRef = useRef(false);
+
+  const clearCardTagTimer = () => {
+    if (cardTagTimerRef.current) {
+      clearTimeout(cardTagTimerRef.current);
+      cardTagTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     const update = () => setNow(Date.now());
@@ -137,21 +146,60 @@ function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, 
           </p>
           {item.tags && item.tags.length > 0 && (
             <div className="flex flex-wrap gap-1 mt-1.5">
-              {item.tags.map((tag: string) => (
-                <span
-                  key={tag}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
+              {item.tags.map((tag: string) => {
+                const startTimer = () => {
+                  cardTagLongPressedRef.current = false;
+                  clearCardTagTimer();
+                  cardTagTimerRef.current = setTimeout(() => {
+                    cardTagLongPressedRef.current = true;
                     onEditTag?.(tag);
-                  }}
-                  title="Right-click to rename tag"
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/10 dark:bg-white/15 text-zinc-800 dark:text-zinc-100"
-                >
-                  <Tag size={10} />
-                  {tag}
-                </span>
-              ))}
+                  }, 850);
+                };
+                return (
+                  <span
+                    key={tag}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      clearCardTagTimer();
+                      onEditTag?.(tag);
+                    }}
+                    onMouseDown={(e) => {
+                      if (e.button === 0) {
+                        e.stopPropagation();
+                        startTimer();
+                      }
+                    }}
+                    onMouseUp={(e) => {
+                      clearCardTagTimer();
+                      if (cardTagLongPressedRef.current) {
+                        e.stopPropagation();
+                      }
+                    }}
+                    onMouseLeave={clearCardTagTimer}
+                    onTouchStart={(e) => {
+                      e.stopPropagation();
+                      startTimer();
+                    }}
+                    onTouchEnd={clearCardTagTimer}
+                    onTouchMove={clearCardTagTimer}
+                    onTouchCancel={clearCardTagTimer}
+                    onClick={(e) => {
+                      if (cardTagLongPressedRef.current) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        cardTagLongPressedRef.current = false;
+                      }
+                    }}
+                    style={{ WebkitTouchCallout: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}
+                    title="Right-click or hold 1s to rename tag"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/10 dark:bg-white/15 text-zinc-800 dark:text-zinc-100 select-none"
+                  >
+                    <Tag size={10} />
+                    {tag}
+                  </span>
+                );
+              })}
             </div>
           )}
         </div>
@@ -293,35 +341,52 @@ export default function Dashboard() {
     }
   };
 
-  const getTagPressHandlers = (tag: string, onClickAction: () => void) => ({
-    onContextMenu: (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      clearTagLongPress();
-      openEditTag(tag);
-    },
-    onPointerDown: (e: React.PointerEvent) => {
-      if (e.button === 2) return;
+  const getTagPressHandlers = (tag: string, onClickAction?: () => void) => {
+    const startLongPress = () => {
       tagLongPressTriggeredRef.current = false;
       clearTagLongPress();
       tagLongPressTimerRef.current = setTimeout(() => {
         tagLongPressTriggeredRef.current = true;
         openEditTag(tag);
-      }, 900);
-    },
-    onPointerUp: clearTagLongPress,
-    onPointerLeave: clearTagLongPress,
-    onPointerCancel: clearTagLongPress,
-    onClick: (e: React.MouseEvent) => {
-      if (tagLongPressTriggeredRef.current) {
+      }, 850);
+    };
+
+    return {
+      onContextMenu: (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        tagLongPressTriggeredRef.current = false;
-        return;
-      }
-      onClickAction();
-    },
-  });
+        clearTagLongPress();
+        openEditTag(tag);
+      },
+      onMouseDown: (e: React.MouseEvent) => {
+        if (e.button === 0) {
+          startLongPress();
+        }
+      },
+      onMouseUp: clearTagLongPress,
+      onMouseLeave: clearTagLongPress,
+      onTouchStart: () => {
+        startLongPress();
+      },
+      onTouchEnd: clearTagLongPress,
+      onTouchMove: clearTagLongPress,
+      onTouchCancel: clearTagLongPress,
+      onClick: (e: React.MouseEvent) => {
+        if (tagLongPressTriggeredRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          tagLongPressTriggeredRef.current = false;
+          return;
+        }
+        onClickAction?.();
+      },
+      style: {
+        WebkitTouchCallout: 'none' as const,
+        WebkitUserSelect: 'none' as const,
+        userSelect: 'none' as const,
+      },
+    };
+  };
 
   const renameTag = async (oldTag: string, rawNewTag: string) => {
     const newTag = rawNewTag.trim();
@@ -1147,18 +1212,17 @@ export default function Dashboard() {
               {itemTags.map(tag => (
                 <span
                   key={tag}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    openEditTag(tag);
-                  }}
-                  title="Right-click to rename tag"
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-600 text-white select-none"
+                  {...getTagPressHandlers(tag)}
+                  title="Right-click or hold 1s to rename tag"
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-600 text-white select-none cursor-pointer"
                 >
                   {tag}
                   <button
                     type="button"
-                    onClick={() => toggleTagOnForm(tag)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleTagOnForm(tag);
+                    }}
                     className="hover:text-blue-200 ml-0.5"
                     title={`Remove tag "${tag}"`}
                   >
@@ -1316,20 +1380,10 @@ export default function Dashboard() {
             onClick={e => e.stopPropagation()}
             className="bg-white dark:bg-zinc-900 rounded-2xl p-6 max-w-sm w-full space-y-5 relative shadow-xl border border-zinc-200 dark:border-zinc-800"
           >
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Tag size={18} />
-                Edit Tag
-              </h2>
-              <button
-                type="button"
-                onClick={() => setEditingTag(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
-                title="Cancel (Esc)"
-              >
-                <X size={18} />
-              </button>
-            </div>
+            <h2 className="text-lg font-bold flex items-center gap-2">
+              <Tag size={18} />
+              Edit Tag
+            </h2>
 
             <div>
               <input
@@ -1349,20 +1403,18 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={() => setEditingTag(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 text-sm font-medium transition-colors"
-                title="Cancel"
+                className="w-10 h-10 rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200 flex items-center justify-center transition-colors"
+                title="Cancel (Esc)"
               >
-                <X size={16} />
-                Cancel
+                <X size={18} />
               </button>
               <button
                 type="submit"
                 disabled={!editingTagValue.trim()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-sm font-medium transition-colors shadow-sm"
+                className="w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white flex items-center justify-center transition-colors shadow-sm"
                 title="Save Tag"
               >
-                <Save size={16} />
-                Save
+                <Save size={18} />
               </button>
             </div>
           </form>

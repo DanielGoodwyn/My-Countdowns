@@ -184,24 +184,20 @@ struct ContentView: View {
                                             .background(isSelected ? Color.blue : Color(UIColor.tertiarySystemGroupedBackground))
                                             .foregroundColor(isSelected ? .white : .primary)
                                             .clipShape(Capsule())
-                                            .contentShape(Capsule())
-                                            .onTapGesture {
-                                                if isSelected {
-                                                    selectedTagFilters.remove(tag)
-                                                } else {
-                                                    selectedTagFilters.insert(tag)
-                                                }
-                                            }
-                                            .onLongPressGesture(minimumDuration: 0.9) {
-                                                tagBeingEdited = IdentifiableTag(name: tag)
-                                            }
-                                            .contextMenu {
-                                                Button {
-                                                    tagBeingEdited = IdentifiableTag(name: tag)
-                                                } label: {
-                                                    Label("Edit Tag", systemImage: "pencil")
-                                                }
-                                            }
+                                            .overlay(
+                                                TagInteractionOverlay(
+                                                    onTap: {
+                                                        if isSelected {
+                                                            selectedTagFilters.remove(tag)
+                                                        } else {
+                                                            selectedTagFilters.insert(tag)
+                                                        }
+                                                    },
+                                                    onEdit: {
+                                                        tagBeingEdited = IdentifiableTag(name: tag)
+                                                    }
+                                                )
+                                            )
                                             .help("Click to filter • Right-click or hold 1s to rename")
                                     }
                                 }
@@ -583,6 +579,69 @@ struct IdentifiableTag: Identifiable {
     let name: String
 }
 
+/// Captures primary tap, right-click (secondary mouse button), and ~0.9s long-press directly without a context menu.
+struct TagInteractionOverlay: UIViewRepresentable {
+    var onTap: () -> Void
+    var onEdit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTap: onTap, onEdit: onEdit)
+    }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        tap.buttonMaskRequired = .primary
+        tap.cancelsTouchesInView = false
+        view.addGestureRecognizer(tap)
+
+        let rightClick = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleRightClick))
+        rightClick.buttonMaskRequired = .secondary
+        rightClick.cancelsTouchesInView = false
+        view.addGestureRecognizer(rightClick)
+
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.85
+        longPress.cancelsTouchesInView = false
+        view.addGestureRecognizer(longPress)
+
+        return view
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.onTap = onTap
+        context.coordinator.onEdit = onEdit
+    }
+
+    class Coordinator: NSObject {
+        var onTap: () -> Void
+        var onEdit: () -> Void
+
+        init(onTap: @escaping () -> Void, onEdit: @escaping () -> Void) {
+            self.onTap = onTap
+            self.onEdit = onEdit
+        }
+
+        @objc func handleTap() {
+            onTap()
+        }
+
+        @objc func handleRightClick() {
+            onEdit()
+        }
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            if gesture.state == .began {
+                let generator = UIImpactFeedbackGenerator(style: .medium)
+                generator.impactOccurred()
+                onEdit()
+            }
+        }
+    }
+}
+
 struct RenameTagSheet: View {
     let oldTag: String
     let onSave: (String) -> Void
@@ -599,89 +658,63 @@ struct RenameTagSheet: View {
     }
     
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                TextField("Tag name", text: $editedTag)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isFocused)
-                    .textInputAutocapitalization(.never)
-                    .onSubmit {
-                        let trimmed = editedTag.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
-                            onSave(trimmed)
-                        }
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Edit Tag")
+                .font(.headline)
+            
+            TextField("Tag name", text: $editedTag)
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+                .textInputAutocapitalization(.never)
+                .onSubmit {
+                    let trimmed = editedTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        onSave(trimmed)
                     }
-                
-                Text("Updates all countdowns tagged \"\(oldTag)\".")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                
-                HStack(spacing: 12) {
-                    Spacer()
-                    Button {
-                        onCancel()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "xmark")
-                            Text("Cancel")
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                }
+            
+            Text("Updates all countdowns tagged \"\(oldTag)\".")
+                .font(.caption)
+                .foregroundColor(.secondary)
+            
+            HStack(spacing: 12) {
+                Spacer()
+                Button {
+                    onCancel()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(width: 40, height: 40)
                         .background(Color(UIColor.tertiarySystemFill))
                         .foregroundColor(.primary)
-                        .cornerRadius(8)
-                    }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    
-                    Button {
-                        onSave(editedTag)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("💾")
-                            Text("Save")
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .help("Cancel")
+                
+                Button {
+                    onSave(editedTag)
+                } label: {
+                    Text("💾")
+                        .font(.system(size: 18))
+                        .frame(width: 40, height: 40)
                         .background(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color.blue.opacity(0.4) : Color.blue)
-                        .foregroundColor(.white)
-                        .cornerRadius(8)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.defaultAction)
+                        .clipShape(Circle())
                 }
-                Spacer()
-            }
-            .padding()
-            .navigationTitle("Edit Tag")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        onCancel()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .help("Cancel")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button {
-                        onSave(editedTag)
-                    } label: {
-                        Text("💾")
-                    }
-                    .disabled(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("Save Tag")
-                }
-            }
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    isFocused = true
-                }
+                .buttonStyle(.plain)
+                .disabled(editedTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.defaultAction)
+                .help("Save Tag")
             }
         }
-        .presentationDetents([.height(220)])
+        .padding(20)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                isFocused = true
+            }
+        }
+        .presentationDetents([.height(195)])
     }
 }
 
@@ -773,13 +806,16 @@ struct ResetItemRow: View {
                                         .padding(.vertical, 2)
                                         .background(Color.primary.opacity(0.1))
                                         .clipShape(Capsule())
-                                        .contextMenu {
-                                            Button {
-                                                onEditTag?(tag)
-                                            } label: {
-                                                Label("Edit Tag", systemImage: "pencil")
-                                            }
-                                        }
+                                        .overlay(
+                                            TagInteractionOverlay(
+                                                onTap: {
+                                                    onEdit?()
+                                                },
+                                                onEdit: {
+                                                    onEditTag?(tag)
+                                                }
+                                            )
+                                        )
                                     }
                                 }
                             }

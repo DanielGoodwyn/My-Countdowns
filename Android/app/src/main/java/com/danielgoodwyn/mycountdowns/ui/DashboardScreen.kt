@@ -657,18 +657,7 @@ fun RenameTagDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Edit Tag")
-                IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Cancel")
-                }
-            }
-        },
+        title = { Text("Edit Tag") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -686,10 +675,8 @@ fun RenameTagDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Cancel")
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.Close, contentDescription = "Cancel")
             }
         },
         confirmButton = {
@@ -697,7 +684,7 @@ fun RenameTagDialog(
                 onClick = { onSave(editedTag) },
                 enabled = editedTag.isNotBlank()
             ) {
-                Text("💾 Save")
+                Text("💾")
             }
         }
     )

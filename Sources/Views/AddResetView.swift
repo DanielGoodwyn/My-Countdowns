@@ -117,25 +117,16 @@ struct AddResetView: View {
                                     .background(Color.blue)
                                     .foregroundColor(.white)
                                     .clipShape(Capsule())
-                                    .contentShape(Capsule())
-                                    .onTapGesture {
-                                        selectedTags.removeAll { $0 == tag }
-                                    }
-                                    .onLongPressGesture(minimumDuration: 0.9) {
-                                        tagBeingEdited = IdentifiableTag(name: tag)
-                                    }
-                                    .contextMenu {
-                                        Button {
-                                            tagBeingEdited = IdentifiableTag(name: tag)
-                                        } label: {
-                                            Label("Edit Tag", systemImage: "pencil")
-                                        }
-                                        Button(role: .destructive) {
-                                            selectedTags.removeAll { $0 == tag }
-                                        } label: {
-                                            Label("Remove from Countdown", systemImage: "xmark")
-                                        }
-                                    }
+                                    .overlay(
+                                        TagInteractionOverlay(
+                                            onTap: {
+                                                selectedTags.removeAll { $0 == tag }
+                                            },
+                                            onEdit: {
+                                                tagBeingEdited = IdentifiableTag(name: tag)
+                                            }
+                                        )
+                                    )
                                 }
                             }
                             .padding(.vertical, 2)
@@ -174,22 +165,18 @@ struct AddResetView: View {
                                         .background(Color(UIColor.tertiarySystemFill))
                                         .foregroundColor(.primary)
                                         .clipShape(Capsule())
-                                        .contentShape(Capsule())
-                                        .onTapGesture {
-                                            if !selectedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-                                                selectedTags.append(tag)
-                                            }
-                                        }
-                                        .onLongPressGesture(minimumDuration: 0.9) {
-                                            tagBeingEdited = IdentifiableTag(name: tag)
-                                        }
-                                        .contextMenu {
-                                            Button {
-                                                tagBeingEdited = IdentifiableTag(name: tag)
-                                            } label: {
-                                                Label("Edit Tag", systemImage: "pencil")
-                                            }
-                                        }
+                                        .overlay(
+                                            TagInteractionOverlay(
+                                                onTap: {
+                                                    if !selectedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                                                        selectedTags.append(tag)
+                                                    }
+                                                },
+                                                onEdit: {
+                                                    tagBeingEdited = IdentifiableTag(name: tag)
+                                                }
+                                            )
+                                        )
                                     }
                                 }
                                 .padding(.vertical, 2)
