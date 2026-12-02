@@ -18,12 +18,27 @@ class MultiProfileManager: ObservableObject {
     static let shared = MultiProfileManager()
     
     @Published var profiles: [UserProfile] = []
+    @Published var hiddenProfileUids: Set<String> = []
     
     private var authStateListeners: [String: AuthStateDidChangeListenerHandle] = [:]
     private var profilePhotoListeners: [String: ListenerRegistration] = [:]
     
     private init() {
-        // Initialization happens in configure()
+        let savedHidden = UserDefaults.standard.stringArray(forKey: "hiddenProfileUids") ?? []
+        self.hiddenProfileUids = Set(savedHidden)
+    }
+    
+    func toggleProfileVisibility(uid: String) {
+        if hiddenProfileUids.contains(uid) {
+            hiddenProfileUids.remove(uid)
+        } else {
+            hiddenProfileUids.insert(uid)
+        }
+        UserDefaults.standard.set(Array(hiddenProfileUids), forKey: "hiddenProfileUids")
+    }
+    
+    func isProfileHidden(uid: String) -> Bool {
+        hiddenProfileUids.contains(uid)
     }
     
     func configure() {
@@ -134,6 +149,10 @@ class MultiProfileManager: ObservableObject {
                 }
             }
             
+            if let removedProfile = profiles.first(where: { $0.appName == appName }) {
+                hiddenProfileUids.remove(removedProfile.uid)
+                UserDefaults.standard.set(Array(hiddenProfileUids), forKey: "hiddenProfileUids")
+            }
             profiles.removeAll(where: { $0.appName == appName })
             saveActiveApps()
         } catch {

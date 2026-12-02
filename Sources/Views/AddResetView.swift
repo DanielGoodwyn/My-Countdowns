@@ -6,11 +6,14 @@ import UniformTypeIdentifiers
 struct AddResetView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Query private var allItems: [ResetItem]
     
     var itemToEdit: ResetItem?
     
     @State private var name: String
     @State private var url: String
+    @State private var selectedTags: [String]
+    @State private var newTagText: String = ""
     @State private var selectedColor: Color
     @State private var selectedProfileId: String
     
@@ -24,10 +27,26 @@ struct AddResetView: View {
     @State private var isShowingFileImporter: Bool = false
     @State private var imageData: Data?
     
+    private var availableExistingTags: [String] {
+        var tagSet = Set<String>()
+        for item in allItems {
+            for tag in item.tagList {
+                let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    tagSet.insert(trimmed)
+                }
+            }
+        }
+        return tagSet
+            .filter { tag in !selectedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+    
     init(itemToEdit: ResetItem? = nil) {
         self.itemToEdit = itemToEdit
         _name = State(initialValue: itemToEdit?.name ?? "")
         _url = State(initialValue: itemToEdit?.url ?? "")
+        _selectedTags = State(initialValue: itemToEdit?.tagList ?? [])
         _selectedColor = State(initialValue: itemToEdit?.color ?? .blue)
         let defaultTime = itemToEdit?.resetTime ?? Date().addingTimeInterval(86400)
         _selectedDate = State(initialValue: defaultTime)
@@ -76,6 +95,81 @@ struct AddResetView: View {
                             Text("Swatches")
                                 .font(.caption)
                                 .foregroundColor(.blue)
+                        }
+                    }
+                }
+                
+                Section(header: Text("Tags")) {
+                    if !selectedTags.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(selectedTags, id: \.self) { tag in
+                                    Button {
+                                        selectedTags.removeAll { $0 == tag }
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Text(tag)
+                                                .font(.caption)
+                                                .fontWeight(.medium)
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.caption2)
+                                        }
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.blue)
+                                        .foregroundColor(.white)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    
+                    HStack {
+                        TextField("Create new tag…", text: $newTagText)
+                            .textInputAutocapitalization(.never)
+                            .onSubmit {
+                                addNewTag()
+                            }
+                        Button("Add") {
+                            addNewTag()
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(newTagText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    
+                    if !availableExistingTags.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Existing Tags")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(availableExistingTags, id: \.self) { tag in
+                                        Button {
+                                            if !selectedTags.contains(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                                                selectedTags.append(tag)
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "plus")
+                                                    .font(.caption2)
+                                                Text(tag)
+                                                    .font(.caption)
+                                            }
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(Color(UIColor.tertiarySystemFill))
+                                            .foregroundColor(.primary)
+                                            .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
                         }
                     }
                 }
@@ -281,6 +375,15 @@ struct AddResetView: View {
         self.photosSelection = nil
     }
     
+    private func addNewTag() {
+        let trimmed = newTagText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if !selectedTags.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            selectedTags.append(trimmed)
+        }
+        newTagText = ""
+    }
+    
     private func save() {
         let hexColor = selectedColor.toHex() ?? "0000FF"
         
@@ -309,11 +412,12 @@ struct AddResetView: View {
             item.resetTime = finalDate
             item.imageData = imageData
             item.profileId = selectedProfileId
+            item.tags = selectedTags
             
             NotificationManager.shared.scheduleNotification(for: item)
             FirestoreManager.shared.saveItem(item)
         } else {
-            let newItem = ResetItem(name: name, resetTime: finalDate, hexColor: hexColor, imageData: imageData, profileId: selectedProfileId, url: finalUrl)
+            let newItem = ResetItem(name: name, resetTime: finalDate, hexColor: hexColor, imageData: imageData, profileId: selectedProfileId, url: finalUrl, tags: selectedTags)
             modelContext.insert(newItem)
             NotificationManager.shared.scheduleNotification(for: newItem)
             FirestoreManager.shared.saveItem(newItem)

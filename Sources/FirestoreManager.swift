@@ -26,7 +26,8 @@ class FirestoreManager {
                 "name": item.name,
                 "hexColor": item.hexColor,
                 "resetTime": item.resetTime.timeIntervalSince1970 * 1000,
-                "orderIndex": item.orderIndex ?? 0
+                "orderIndex": item.orderIndex ?? 0,
+                "tags": item.tagList
             ]
             if let url = item.url, !url.isEmpty {
                 data["url"] = url
@@ -91,6 +92,8 @@ class FirestoreManager {
                         let resetTime = Date(timeIntervalSince1970: resetTimeInterval / 1000)
                         let orderIndex = data["orderIndex"] as? Int ?? 0
                         let url = data["url"] as? String
+                        let rawTags = data["tags"] as? [String] ?? []
+                        let tags = rawTags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
                         
                         var imageData: Data? = nil
                         if let base64String = data["imageDataBase64"] as? String {
@@ -99,7 +102,7 @@ class FirestoreManager {
                         
                         if change.type == .added || change.type == .modified {
                             if let existing = localItems.first(where: { $0.id == id }) {
-                                if existing.name != name || existing.resetTime != resetTime || existing.hexColor != hexColor || existing.orderIndex != orderIndex || existing.profileId != profile.appName || existing.imageData != imageData || existing.url != url {
+                                if existing.name != name || existing.resetTime != resetTime || existing.hexColor != hexColor || existing.orderIndex != orderIndex || existing.profileId != profile.appName || existing.imageData != imageData || existing.url != url || existing.tagList != tags {
                                     existing.name = name
                                     existing.resetTime = resetTime
                                     existing.hexColor = hexColor
@@ -107,10 +110,11 @@ class FirestoreManager {
                                     existing.imageData = imageData
                                     existing.profileId = profile.appName
                                     existing.url = url
+                                    existing.tags = tags
                                     NotificationManager.shared.scheduleNotification(for: existing)
                                 }
                             } else {
-                                let newItem = ResetItem(id: id, name: name, resetTime: resetTime, hexColor: hexColor, imageData: imageData, orderIndex: orderIndex, profileId: profile.appName, url: url)
+                                let newItem = ResetItem(id: id, name: name, resetTime: resetTime, hexColor: hexColor, imageData: imageData, orderIndex: orderIndex, profileId: profile.appName, url: url, tags: tags)
                                 modelContext.insert(newItem)
                                 NotificationManager.shared.scheduleNotification(for: newItem)
                             }
@@ -141,7 +145,8 @@ class FirestoreManager {
             "name": item.name,
             "hexColor": item.hexColor,
             "resetTime": item.resetTime.timeIntervalSince1970 * 1000,
-            "orderIndex": item.orderIndex ?? 0
+            "orderIndex": item.orderIndex ?? 0,
+            "tags": item.tagList
         ]
         
         if let url = item.url, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

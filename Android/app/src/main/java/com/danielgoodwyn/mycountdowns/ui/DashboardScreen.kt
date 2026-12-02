@@ -1,9 +1,13 @@
 package com.danielgoodwyn.mycountdowns.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -11,14 +15,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -35,13 +42,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DashboardScreen(
     viewModel: CountdownsViewModel,
     onLoginClick: () -> Unit
 ) {
     val profiles by viewModel.profiles.collectAsState()
+    val hiddenProfileUids by viewModel.hiddenProfileUids.collectAsState()
     val items by viewModel.items.collectAsState()
     val sortOption by viewModel.sortOption.collectAsState()
     val swatches by viewModel.swatches.collectAsState()
@@ -49,11 +57,39 @@ fun DashboardScreen(
     var editingItem by remember { mutableStateOf<ResetItem?>(null) }
     var isCreatingNew by remember { mutableStateOf(false) }
 
+    var isSearchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedTagFilters by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val allExistingTags = remember(items) {
+        items.flatMap { it.tags }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedBy { it.lowercase() }
+    }
+
+    val visibleProfileItems = remember(items, profiles, hiddenProfileUids) {
+        items.filter { item ->
+            val profile = profiles.firstOrNull { it.appName == item.profileId }
+            profile == null || !hiddenProfileUids.contains(profile.uid)
+        }
+    }
+
+    val visibleTags = remember(visibleProfileItems, selectedTagFilters) {
+        (visibleProfileItems.flatMap { it.tags } + selectedTagFilters)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sortedBy { it.lowercase() }
+    }
+
     if (editingItem != null || isCreatingNew) {
         EditCountdownDialog(
             item = editingItem,
             profiles = profiles,
             swatches = swatches,
+            existingTags = allExistingTags,
             onDismiss = {
                 editingItem = null
                 isCreatingNew = false
@@ -106,15 +142,36 @@ fun DashboardScreen(
                 title = { Text("My Countdowns", fontWeight = FontWeight.Bold) },
                 actions = {
                     profiles.forEach { profile ->
+                        val isHidden = hiddenProfileUids.contains(profile.uid)
                         Box {
                             ProfileAvatar(
                                 profile = profile,
-                                onClick = { expandedProfileMenu = profile.appName }
+                                isHidden = isHidden,
+                                onClick = { expandedProfileMenu = profile.appName },
+                                onLongClick = { viewModel.toggleProfileVisibility(profile.uid) }
                             )
                             DropdownMenu(
                                 expanded = expandedProfileMenu == profile.appName,
                                 onDismissRequest = { expandedProfileMenu = null }
                             ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = profile.email,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    enabled = false,
+                                    onClick = {}
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isHidden) "Show Countdowns" else "Hide Countdowns") },
+                                    onClick = {
+                                        viewModel.toggleProfileVisibility(profile.uid)
+                                        expandedProfileMenu = null
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Change Photo") },
                                     onClick = {
@@ -133,6 +190,16 @@ fun DashboardScreen(
                             }
                         }
                     }
+                    IconButton(onClick = {
+                        isSearchOpen = !isSearchOpen
+                        if (!isSearchOpen) searchQuery = ""
+                    }) {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = "Search Countdowns",
+                            tint = if (isSearchOpen || searchQuery.isNotBlank()) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                        )
+                    }
                     IconButton(onClick = onLoginClick) {
                         Icon(Icons.Default.Add, contentDescription = "Add Account")
                     }
@@ -145,12 +212,30 @@ fun DashboardScreen(
             }
         }
     ) { padding ->
+        val filteredItems = remember(visibleProfileItems, selectedTagFilters, searchQuery) {
+            var list = visibleProfileItems
+            if (selectedTagFilters.isNotEmpty()) {
+                list = list.filter { item ->
+                    item.tags.any { selectedTagFilters.contains(it) }
+                }
+            }
+            val q = searchQuery.trim().lowercase()
+            if (q.isNotEmpty()) {
+                list = list.filter { item ->
+                    item.name.lowercase().contains(q) ||
+                    (item.url?.lowercase()?.contains(q) == true) ||
+                    item.tags.any { it.lowercase().contains(q) }
+                }
+            }
+            list
+        }
+
         val sortedItems = when (sortOption) {
-            "Soonest First" -> items.sortedBy { it.resetTime }
-            "Latest First" -> items.sortedByDescending { it.resetTime }
-            "Alphabetical" -> items.sortedBy { it.name.lowercase() }
-            "Custom Order" -> items.sortedBy { it.orderIndex }
-            else -> items
+            "Soonest First" -> filteredItems.sortedBy { it.resetTime }
+            "Latest First" -> filteredItems.sortedByDescending { it.resetTime }
+            "Alphabetical" -> filteredItems.sortedBy { it.name.lowercase() }
+            "Custom Order" -> filteredItems.sortedBy { it.orderIndex }
+            else -> filteredItems
         }
         
         LaunchedEffect(sortedItems.size) {
@@ -162,6 +247,30 @@ fun DashboardScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            if (isSearchOpen) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search by name, tag, or link...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = {
+                        IconButton(onClick = {
+                            if (searchQuery.isNotEmpty()) {
+                                searchQuery = ""
+                            } else {
+                                isSearchOpen = false
+                            }
+                        }) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear Search")
+                        }
+                    },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+
             ScrollableTabRow(
                 selectedTabIndex = listOf("Soonest First", "Latest First", "Alphabetical", "Custom Order").indexOf(sortOption).coerceAtLeast(0),
                 edgePadding = 8.dp,
@@ -176,6 +285,50 @@ fun DashboardScreen(
                 }
             }
 
+            // Tag Filter Row near Sort Options
+            if (profiles.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        FilterChip(
+                            selected = selectedTagFilters.isEmpty(),
+                            onClick = { selectedTagFilters = emptySet() },
+                            label = { Text("All", fontSize = 12.sp) }
+                        )
+                    }
+                    if (visibleTags.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No tags yet",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp)
+                            )
+                        }
+                    } else {
+                        items(visibleTags) { tag ->
+                            val isSelected = selectedTagFilters.contains(tag)
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedTagFilters = if (isSelected) {
+                                        selectedTagFilters - tag
+                                    } else {
+                                        selectedTagFilters + tag
+                                    }
+                                },
+                                label = { Text(tag, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+
             if (profiles.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -183,6 +336,24 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.height(16.dp))
                         Button(onClick = onLoginClick) {
                             Text("Sign In with Google")
+                        }
+                    }
+                }
+            } else if (sortedItems.isEmpty() && items.isNotEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "No countdowns match your current filters.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (searchQuery.isNotBlank() || selectedTagFilters.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = {
+                                searchQuery = ""
+                                selectedTagFilters = emptySet()
+                            }) {
+                                Text("Clear Search & Tag Filters")
+                            }
                         }
                     }
                 }
@@ -207,8 +378,14 @@ fun DashboardScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun ProfileAvatar(profile: UserProfile, onClick: () -> Unit) {
+fun ProfileAvatar(
+    profile: UserProfile,
+    isHidden: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
+) {
     val defaultRingColor = MaterialTheme.colorScheme.outline
     val ringColor = try {
         val hex = profile.ringColor
@@ -225,9 +402,13 @@ fun ProfileAvatar(profile: UserProfile, onClick: () -> Unit) {
         modifier = Modifier
             .padding(4.dp)
             .size(40.dp)
+            .alpha(if (isHidden) 0.5f else 1f)
             .clip(CircleShape)
             .border(2.dp, ringColor, CircleShape)
-            .clickable { onClick() },
+            .combinedClickable(
+                onClick = { onClick() },
+                onLongClick = { onLongClick?.invoke() }
+            ),
         contentAlignment = Alignment.Center
     ) {
         val customBitmap = remember(profile.customPhotoBase64) {
@@ -373,6 +554,26 @@ fun CountdownRow(
                     fontSize = 14.sp,
                     color = if (item.resetTime > System.currentTimeMillis()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
                 )
+
+                if (item.tags.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(item.tags) { tag ->
+                            Text(
+                                text = tag,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (isCustomOrder) {

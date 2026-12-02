@@ -23,6 +23,22 @@ class MultiProfileManager private constructor(private val context: Context) {
 
     private val prefs: SharedPreferences = context.getSharedPreferences("multi_profile_prefs", Context.MODE_PRIVATE)
     
+    private val _hiddenProfileUids = MutableStateFlow<Set<String>>(
+        prefs.getStringSet("hiddenProfileUids", emptySet())?.toSet() ?: emptySet()
+    )
+    val hiddenProfileUids: StateFlow<Set<String>> = _hiddenProfileUids.asStateFlow()
+
+    fun toggleProfileVisibility(uid: String) {
+        val current = _hiddenProfileUids.value.toMutableSet()
+        if (current.contains(uid)) {
+            current.remove(uid)
+        } else {
+            current.add(uid)
+        }
+        _hiddenProfileUids.value = current
+        prefs.edit().putStringSet("hiddenProfileUids", current).apply()
+    }
+    
     private val authStateListeners = mutableMapOf<String, FirebaseAuth.AuthStateListener>()
     private val profilePhotoListeners = mutableMapOf<String, ListenerRegistration>()
     
@@ -177,6 +193,12 @@ class MultiProfileManager private constructor(private val context: Context) {
         }
         
         val currentProfiles = _profiles.value.toMutableList()
+        val removedUids = currentProfiles.filter { it.appName == appName }.map { it.uid }.toSet()
+        if (removedUids.isNotEmpty()) {
+            val updatedHidden = _hiddenProfileUids.value - removedUids
+            _hiddenProfileUids.value = updatedHidden
+            prefs.edit().putStringSet("hiddenProfileUids", updatedHidden).apply()
+        }
         currentProfiles.removeAll { it.appName == appName }
         _profiles.value = currentProfiles
         

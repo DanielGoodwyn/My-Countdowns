@@ -10,5 +10,6 @@ data class ResetItem(
     var imageDataBase64: String? = null,
     var orderIndex: Int = 0,
     var profileId: String = "[DEFAULT]",
-    var url: String? = null
+    var url: String? = null,
+    var tags: List<String> = emptyList()
 )

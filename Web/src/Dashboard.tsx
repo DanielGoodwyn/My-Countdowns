@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo, useRef } from 'react';
 import { collection, query, onSnapshot, deleteDoc, doc, updateDoc, writeBatch, setDoc } from 'firebase/firestore';
-import { LogOut, Plus, Trash2, ArrowUp, ArrowDown, Save, Image as ImageIcon, X, GripVertical } from 'lucide-react';
+import { LogOut, Plus, Trash2, ArrowUp, ArrowDown, Save, Image as ImageIcon, X, GripVertical, Search, Tag, Eye, EyeOff } from 'lucide-react';
 import { useProfiles } from './App';
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
@@ -15,6 +15,7 @@ interface ResetItem {
   orderIndex?: number;
   profileId?: string;
   url?: string;
+  tags?: string[];
 }
 
 interface ColorSwatch {
@@ -134,6 +135,19 @@ function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, 
           <p className="font-medium mt-1 truncate" style={{ color: isPast ? '#ef4444' : 'inherit' }}>
             {timeLeft}
           </p>
+          {item.tags && item.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {item.tags.map((tag: string) => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/10 dark:bg-white/15 text-zinc-800 dark:text-zinc-100"
+                >
+                  <Tag size={10} />
+                  {tag}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {sortOption === 'custom' && (
@@ -187,15 +201,33 @@ function SortableItem({ item, index, isFirst, isLast, sortOption, startEditing, 
 }
 
 export default function Dashboard() {
-  const { profiles, addProfile, removeProfile } = useProfiles();
+  const { profiles, addProfile, removeProfile, hiddenProfileUids, toggleProfileVisibility } = useProfiles();
   const primaryProfile = profiles.length > 0 ? profiles[0] : null;
 
   const [itemsByProfile, setItemsByProfile] = useState<Record<string, ResetItem[]>>({});
   const [swatchesByProfile, setSwatchesByProfile] = useState<Record<string, ColorSwatch[]>>({});
   
-  const items = useMemo(() => {
+  const allItems = useMemo(() => {
     return profiles.flatMap(p => itemsByProfile[p.id] || []);
   }, [itemsByProfile, profiles]);
+
+  const items = useMemo(() => {
+    return profiles
+      .filter(p => !(p.user && hiddenProfileUids.has(p.user.uid)))
+      .flatMap(p => itemsByProfile[p.id] || []);
+  }, [itemsByProfile, profiles, hiddenProfileUids]);
+
+  const allExistingTags = useMemo(() => {
+    const tagSet = new Set<string>();
+    allItems.forEach(item => {
+      (item.tags || []).forEach(t => {
+        const trimmed = t.trim();
+        if (trimmed) tagSet.add(trimmed);
+      });
+    });
+    return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+  }, [allItems]);
+
   const [editingSwatch, setEditingSwatch] = useState<ColorSwatch | null>(null);
   const [swatchEditName, setSwatchEditName] = useState("");
   const [swatchEditColor, setSwatchEditColor] = useState("");
@@ -208,6 +240,8 @@ export default function Dashboard() {
   
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
+  const [itemTags, setItemTags] = useState<string[]>([]);
+  const [newTagInput, setNewTagInput] = useState('');
   const [date, setDate] = useState('');
   const [isRelativeTime, setIsRelativeTime] = useState(localStorage.getItem('preferRelativeTime') === 'true');
   const [relativeDays, setRelativeDays] = useState(1);
@@ -219,8 +253,44 @@ export default function Dashboard() {
   
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sortOption, setSortOption] = useState<string>('soonestAsc');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTagFilters, setSelectedTagFilters] = useState<string[]>([]);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const visibleTags = useMemo(() => {
+    const tagSet = new Set<string>(selectedTagFilters);
+    items.forEach(item => {
+      (item.tags || []).forEach(t => {
+        const trimmed = t.trim();
+        if (trimmed) tagSet.add(trimmed);
+      });
+    });
+    return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
+  }, [items, selectedTagFilters]);
+
+  const addNewTagToForm = () => {
+    const trimmed = newTagInput.trim();
+    if (!trimmed) return;
+    if (!itemTags.some(t => t.toLowerCase() === trimmed.toLowerCase())) {
+      setItemTags(prev => [...prev, trimmed]);
+    }
+    setNewTagInput('');
+  };
+
+  const toggleTagOnForm = (tag: string) => {
+    setItemTags(prev =>
+      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
+    );
+  };
+
+  const toggleTagFilter = (tag: string) => {
+    setSelectedTagFilters(prev =>
+      prev.includes(tag) ? prev.filter(t => t !== tag) : [...prev, tag]
+    );
+  };
 
   useEffect(() => {
     if (profiles.length === 0) return;
@@ -317,7 +387,20 @@ export default function Dashboard() {
   };
 
   const sortedItems = useMemo(() => {
-    const list = [...items];
+    let list = [...items];
+    if (selectedTagFilters.length > 0) {
+      list = list.filter(item =>
+        (item.tags || []).some(t => selectedTagFilters.includes(t))
+      );
+    }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      list = list.filter(item =>
+        item.name.toLowerCase().includes(q) ||
+        (item.url && item.url.toLowerCase().includes(q)) ||
+        (item.tags || []).some(t => t.toLowerCase().includes(q))
+      );
+    }
     switch (sortOption) {
       case 'soonestAsc':
         return list.sort((a, b) => a.resetTime - b.resetTime);
@@ -330,7 +413,7 @@ export default function Dashboard() {
       default:
         return list;
     }
-  }, [items, sortOption]);
+  }, [items, sortOption, selectedTagFilters, searchQuery]);
 
   const saveItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -350,6 +433,7 @@ export default function Dashboard() {
       resetTime: finalTimestamp,
       hexColor: color.replace('#', ''),
       url: url.trim() || null,
+      tags: itemTags,
     };
     
     if (imageData) {
@@ -359,7 +443,7 @@ export default function Dashboard() {
     }
 
     if (editingId) {
-      const oldItem = items.find(i => i.id === editingId);
+      const oldItem = allItems.find(i => i.id === editingId);
       const oldProfileId = oldItem?.profileId;
       
       if (oldProfileId && oldProfileId !== selectedProfileId) {
@@ -383,6 +467,8 @@ export default function Dashboard() {
     
     setName('');
     setUrl('');
+    setItemTags([]);
+    setNewTagInput('');
     setDate('');
     setImageData(null);
   };
@@ -391,6 +477,8 @@ export default function Dashboard() {
     setEditingId(null);
     setName('');
     setUrl('');
+    setItemTags([]);
+    setNewTagInput('');
     setDate('');
     setImageData(null);
     if (profiles.length > 0) {
@@ -402,6 +490,8 @@ export default function Dashboard() {
     setEditingId(item.id);
     setName(item.name);
     setUrl(item.url || '');
+    setItemTags(item.tags || []);
+    setNewTagInput('');
     
     const d = new Date(item.resetTime);
     const dateString = new Date(d.getTime() - (d.getTimezoneOffset() * 60000)).toISOString().slice(0, 16);
@@ -566,99 +656,216 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-black text-zinc-900 dark:text-white p-4 sm:p-8 transition-colors duration-200">
       <div className="max-w-2xl mx-auto">
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-8">
-          <h1 className="text-3xl font-bold">My Countdowns</h1>
-          <div className="flex flex-wrap items-center gap-4 w-full lg:w-auto justify-between lg:justify-end">
-            <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-full border border-zinc-200 dark:border-zinc-700 w-full sm:w-auto overflow-x-auto">
-              <button 
-                type="button"
-                onClick={() => handleSortChange('soonestAsc')}
-                className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'soonestAsc' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
-              >Soonest</button>
-              <button 
-                type="button"
-                onClick={() => handleSortChange('soonestDesc')}
-                className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'soonestDesc' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
-              >Latest</button>
-              <button 
-                type="button"
-                onClick={() => handleSortChange('alphabetical')}
-                className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'alphabetical' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
-              >A-Z</button>
-              <button 
-                type="button"
-                onClick={() => handleSortChange('custom')}
-                className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'custom' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
-              >Custom</button>
-            </div>
-            <div className="flex items-center gap-2 lg:gap-4">
-              <div className="flex -space-x-2 mr-2">
-                {profiles.map(p => (
-                  <div 
-                    key={p.id} 
-                    className="relative group"
-                  >
-                    <img 
-                      className="inline-block h-8 w-8 sm:h-10 sm:w-10 rounded-full ring-2 bg-white cursor-pointer" 
-                      src={p.customPhotoBase64 ? `data:image/jpeg;base64,${p.customPhotoBase64}` : (p.user?.photoURL || `https://ui-avatars.com/api/?name=${p.user?.email}&background=random`)} 
-                      alt={p.user?.email || 'Profile'} 
-                      title={`${p.user?.email} - Hover for options`}
-                      style={{ '--tw-ring-color': p.ringColor ? formatHex(p.ringColor) : (document.documentElement.classList.contains('dark') ? '#18181b' : '#ffffff') } as React.CSSProperties}
-                    />
-                    <div className="absolute top-full right-0 mt-2 before:absolute before:-top-2 before:left-0 before:w-full before:h-2 before:content-[''] bg-white dark:bg-zinc-800 rounded shadow-lg p-2 flex flex-col gap-2 z-50 opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-opacity border border-zinc-200 dark:border-zinc-700 min-w-[150px]">
-                      <label className="text-sm cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-700 p-2 rounded text-zinc-800 dark:text-zinc-200 flex items-center gap-2 relative overflow-hidden">
-                        <ImageIcon size={14} />
-                        Change Photo
-                        <input 
-                          type="file" 
-                          accept="image/*"
-                          className="hidden" 
-                          onChange={(e) => {
-                            const file = e.target.files?.[0];
-                            if (file && p.user) {
-                              compressImage(file, async (base64String) => {
-                                const { doc, setDoc } = await import('firebase/firestore');
-                                await setDoc(doc(p.db, `users/${p.user!.uid}/settings/profile`), { photoBase64: base64String }, { merge: true });
-                              });
-                            }
-                          }} 
-                        />
-                      </label>
-                      <label className="text-sm cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-700 p-2 rounded text-zinc-800 dark:text-zinc-200 flex items-center gap-2 relative overflow-hidden">
-                        <div className="w-3.5 h-3.5 rounded-full border border-black/20 dark:border-white/20" style={{ backgroundColor: p.ringColor ? formatHex(p.ringColor) : '#000000' }} />
-                        Change Color
-                        <input 
-                          type="color" 
-                          className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                          value={p.ringColor ? formatHex(p.ringColor) : '#000000'}
-                          onChange={async (e) => {
-                            if (p.user) {
-                              const newColor = e.target.value;
-                              const { doc, setDoc } = await import('firebase/firestore');
-                              await setDoc(doc(p.db, `users/${p.user!.uid}/settings/profile`), { ringColor: newColor }, { merge: true });
-                            }
-                          }} 
-                        />
-                      </label>
-                      <button 
-                        onClick={() => removeProfile(p.id)}
-                        className="text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded text-left flex items-center gap-2"
-                      >
-                        <LogOut size={14} />
-                        Log Out
-                      </button>
-                    </div>
-                  </div>
-                ))}
+        <div className="flex flex-col gap-3 mb-6">
+          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4">
+            <h1 className="text-3xl font-bold">My Countdowns</h1>
+            <div className="flex flex-wrap items-center gap-4 w-full lg:w-auto justify-between lg:justify-end">
+              <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-full border border-zinc-200 dark:border-zinc-700 w-full sm:w-auto overflow-x-auto">
+                <button 
+                  type="button"
+                  onClick={() => handleSortChange('soonestAsc')}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'soonestAsc' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
+                >Soonest</button>
+                <button 
+                  type="button"
+                  onClick={() => handleSortChange('soonestDesc')}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'soonestDesc' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
+                >Latest</button>
+                <button 
+                  type="button"
+                  onClick={() => handleSortChange('alphabetical')}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'alphabetical' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
+                >A-Z</button>
+                <button 
+                  type="button"
+                  onClick={() => handleSortChange('custom')}
+                  className={`flex-1 sm:flex-none px-3 py-1.5 text-xs sm:text-sm rounded-full transition-colors whitespace-nowrap ${sortOption === 'custom' ? 'bg-white dark:bg-zinc-600 shadow-sm text-zinc-900 dark:text-white font-medium' : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
+                >Custom</button>
               </div>
-              <button 
-                onClick={addProfile}
-                title="Add Account"
-                className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-400 transition-colors"
+              <div className="flex items-center gap-2 lg:gap-3">
+                <div className="flex -space-x-2 mr-1">
+                  {profiles.map(p => {
+                    const isHidden = p.user ? hiddenProfileUids.has(p.user.uid) : false;
+                    return (
+                      <div 
+                        key={p.id} 
+                        className="relative group"
+                      >
+                        <img 
+                          onClick={() => p.user && toggleProfileVisibility(p.user.uid)}
+                          className={`inline-block h-8 w-8 sm:h-10 sm:w-10 rounded-full ring-2 bg-white cursor-pointer transition-opacity ${isHidden ? 'opacity-50' : 'opacity-100'}`} 
+                          src={p.customPhotoBase64 ? `data:image/jpeg;base64,${p.customPhotoBase64}` : (p.user?.photoURL || `https://ui-avatars.com/api/?name=${p.user?.email}&background=random`)} 
+                          alt={p.user?.email || 'Profile'} 
+                          title={`${p.user?.email}${isHidden ? ' (Hidden - click to show)' : ' (Click to hide)'} • Hover for options`}
+                          style={{ '--tw-ring-color': p.ringColor ? formatHex(p.ringColor) : (document.documentElement.classList.contains('dark') ? '#18181b' : '#ffffff') } as React.CSSProperties}
+                        />
+                        <div className="absolute top-full right-0 mt-2 before:absolute before:-top-2 before:left-0 before:w-full before:h-2 before:content-[''] bg-white dark:bg-zinc-800 rounded shadow-lg p-2 flex flex-col gap-1 z-50 opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto transition-opacity border border-zinc-200 dark:border-zinc-700 min-w-[175px]">
+                          <div className="text-xs text-zinc-500 dark:text-zinc-400 px-2 py-1 truncate border-b border-zinc-200 dark:border-zinc-700 mb-1">
+                            {p.user?.email}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => p.user && toggleProfileVisibility(p.user.uid)}
+                            className="text-sm hover:bg-zinc-100 dark:hover:bg-zinc-700 p-2 rounded text-left text-zinc-800 dark:text-zinc-200 flex items-center gap-2"
+                          >
+                            {isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+                            {isHidden ? 'Show Countdowns' : 'Hide Countdowns'}
+                          </button>
+                          <label className="text-sm cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-700 p-2 rounded text-zinc-800 dark:text-zinc-200 flex items-center gap-2 relative overflow-hidden">
+                            <ImageIcon size={14} />
+                            Change Photo
+                            <input 
+                              type="file" 
+                              accept="image/*"
+                              className="hidden" 
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file && p.user) {
+                                  compressImage(file, async (base64String) => {
+                                    const { doc, setDoc } = await import('firebase/firestore');
+                                    await setDoc(doc(p.db, `users/${p.user!.uid}/settings/profile`), { photoBase64: base64String }, { merge: true });
+                                  });
+                                }
+                              }} 
+                            />
+                          </label>
+                          <label className="text-sm cursor-pointer hover:bg-zinc-100 dark:hover:bg-zinc-700 p-2 rounded text-zinc-800 dark:text-zinc-200 flex items-center gap-2 relative overflow-hidden">
+                            <div className="w-3.5 h-3.5 rounded-full border border-black/20 dark:border-white/20" style={{ backgroundColor: p.ringColor ? formatHex(p.ringColor) : '#000000' }} />
+                            Change Color
+                            <input 
+                              type="color" 
+                              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                              value={p.ringColor ? formatHex(p.ringColor) : '#000000'}
+                              onChange={async (e) => {
+                                if (p.user) {
+                                  const newColor = e.target.value;
+                                  const { doc, setDoc } = await import('firebase/firestore');
+                                  await setDoc(doc(p.db, `users/${p.user!.uid}/settings/profile`), { ringColor: newColor }, { merge: true });
+                                }
+                              }} 
+                            />
+                          </label>
+                          <button 
+                            onClick={() => removeProfile(p.id)}
+                            className="text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 p-2 rounded text-left flex items-center gap-2"
+                          >
+                            <LogOut size={14} />
+                            Log Out
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSearchOpen(prev => {
+                      const next = !prev;
+                      if (!next) {
+                        setSearchQuery('');
+                      } else {
+                        setTimeout(() => searchInputRef.current?.focus(), 0);
+                      }
+                      return next;
+                    });
+                  }}
+                  title="Search Countdowns"
+                  className={`w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 flex items-center justify-center transition-colors ${
+                    isSearchOpen || searchQuery
+                      ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400'
+                      : 'border-zinc-300 dark:border-zinc-700 text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-400'
+                  }`}
+                >
+                  <Search size={18} />
+                </button>
+                <button 
+                  onClick={addProfile}
+                  title="Add Account"
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 border-dashed border-zinc-300 dark:border-zinc-700 flex items-center justify-center text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 hover:border-zinc-400 transition-colors"
+                >
+                  <Plus size={20} />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Search bar (toggled via magnifying glass next to +) */}
+          {isSearchOpen && (
+            <div className="relative flex items-center">
+              <Search size={16} className="absolute left-3.5 text-zinc-400 pointer-events-none" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Search countdowns by name, tag, or link..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setSearchQuery('');
+                    setIsSearchOpen(false);
+                  }
+                }}
+                className="w-full bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl pl-10 pr-10 py-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-500 shadow-sm dark:shadow-none transition-colors"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (searchQuery) {
+                    setSearchQuery('');
+                    searchInputRef.current?.focus();
+                  } else {
+                    setIsSearchOpen(false);
+                  }
+                }}
+                className="absolute right-3 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+                title={searchQuery ? 'Clear search' : 'Close search'}
               >
-                <Plus size={20} />
+                <X size={16} />
               </button>
             </div>
+          )}
+
+          {/* Tag filter bar near sort options */}
+          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 dark:text-zinc-400 flex-shrink-0">
+              <Tag size={13} />
+              Tags:
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedTagFilters([])}
+              className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap border ${
+                selectedTagFilters.length === 0
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              All
+            </button>
+            {visibleTags.length === 0 ? (
+              <span className="text-xs text-zinc-400 dark:text-zinc-500 italic whitespace-nowrap">
+                No tags yet — add tags below when creating or editing a countdown
+              </span>
+            ) : (
+              visibleTags.map(tag => {
+                const isSelected = selectedTagFilters.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTagFilter(tag)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors whitespace-nowrap border ${
+                      isSelected
+                        ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-200 dark:hover:bg-zinc-700'
+                    }`}
+                  >
+                    {tag}
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -829,6 +1036,71 @@ export default function Dashboard() {
             </div>
           </form>
 
+          {/* Tags selector & creator for current countdown */}
+          <div className="mt-4 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 text-sm">
+                <Tag size={14} />
+                Tags:
+              </span>
+              {itemTags.map(tag => (
+                <span
+                  key={tag}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-600 text-white"
+                >
+                  {tag}
+                  <button
+                    type="button"
+                    onClick={() => toggleTagOnForm(tag)}
+                    className="hover:text-blue-200 ml-0.5"
+                    title={`Remove tag "${tag}"`}
+                  >
+                    <X size={12} />
+                  </button>
+                </span>
+              ))}
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="text"
+                  placeholder="Create new tag..."
+                  value={newTagInput}
+                  onChange={e => setNewTagInput(e.target.value)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addNewTagToForm();
+                    }
+                  }}
+                  className="bg-zinc-100 dark:bg-zinc-800 text-xs rounded-full px-3 py-1 outline-none focus:ring-2 focus:ring-blue-500 w-32 sm:w-40"
+                />
+                <button
+                  type="button"
+                  onClick={addNewTagToForm}
+                  disabled={!newTagInput.trim()}
+                  className="text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-40 text-zinc-700 dark:text-zinc-200 px-2.5 py-1 rounded-full border border-zinc-200 dark:border-zinc-700 transition-colors"
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+            {allExistingTags.filter(t => !itemTags.includes(t)).length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-zinc-400 dark:text-zinc-500 mr-1">Existing tags:</span>
+                {allExistingTags.filter(t => !itemTags.includes(t)).map(tag => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTagOnForm(tag)}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700 transition-colors"
+                  >
+                    <Plus size={11} />
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="mt-4 flex flex-wrap gap-2 items-center">
             {swatches.length > 0 && <span className="text-zinc-500 dark:text-zinc-400 text-sm mr-2">Saved Swatches:</span>}
             {Array.from(new Map(swatches.map(s => [`${s.name}-${formatHex(s.hexColor).toLowerCase()}`, s])).values()).map(swatch => {
@@ -899,8 +1171,24 @@ export default function Dashboard() {
               ))}
             </SortableContext>
           </DndContext>
-          {items.length === 0 && (
+          {allItems.length === 0 ? (
             <p className="text-center text-zinc-500 mt-12">No countdowns saved yet. Add one above!</p>
+          ) : sortedItems.length === 0 && (
+            <div className="text-center text-zinc-500 mt-12 space-y-2">
+              <p>No countdowns match your current filters.</p>
+              {(searchQuery || selectedTagFilters.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedTagFilters([]);
+                  }}
+                  className="text-sm text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Clear search &amp; tag filters
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>

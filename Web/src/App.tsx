@@ -22,6 +22,8 @@ interface MultiProfileContextType {
   removeProfile: (id: string) => void;
   isAddingProfile: boolean;
   cancelAddProfile: () => void;
+  hiddenProfileUids: Set<string>;
+  toggleProfileVisibility: (uid: string) => void;
 }
 
 export const MultiProfileContext = createContext<MultiProfileContextType | null>(null);
@@ -39,6 +41,27 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [isAddingProfile, setIsAddingProfile] = useState(false);
   const [addingProfileId, setAddingProfileId] = useState<string | null>(null);
+  const [hiddenProfileUids, setHiddenProfileUids] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('hiddenProfileUids') || '[]');
+      return new Set(Array.isArray(saved) ? saved : []);
+    } catch {
+      return new Set();
+    }
+  });
+
+  const toggleProfileVisibility = (uid: string) => {
+    setHiddenProfileUids(prev => {
+      const next = new Set(prev);
+      if (next.has(uid)) {
+        next.delete(uid);
+      } else {
+        next.add(uid);
+      }
+      localStorage.setItem('hiddenProfileUids', JSON.stringify(Array.from(next)));
+      return next;
+    });
+  };
 
   useEffect(() => {
     // Load saved extra profiles
@@ -147,6 +170,14 @@ function App() {
   const removeProfile = async (id: string) => {
     const profile = profiles.find(p => p.id === id);
     if (profile) {
+      if (profile.user?.uid) {
+        setHiddenProfileUids(prev => {
+          const next = new Set(prev);
+          next.delete(profile.user!.uid);
+          localStorage.setItem('hiddenProfileUids', JSON.stringify(Array.from(next)));
+          return next;
+        });
+      }
       await profile.auth.signOut();
     }
     setProfiles(prev => prev.filter(p => p.id !== id));
@@ -168,7 +199,7 @@ function App() {
   const showDashboard = loggedInProfiles.length > 0 && !isAddingProfile;
 
   return (
-    <MultiProfileContext.Provider value={{ profiles: loggedInProfiles, addProfile, removeProfile, isAddingProfile, cancelAddProfile }}>
+    <MultiProfileContext.Provider value={{ profiles: loggedInProfiles, addProfile, removeProfile, isAddingProfile, cancelAddProfile, hiddenProfileUids, toggleProfileVisibility }}>
       {showDashboard ? <Dashboard /> : <AuthComponent authInstance={profiles.find(p => p.id === addingProfileId)?.auth || defaultAuth} />}
     </MultiProfileContext.Provider>
   );

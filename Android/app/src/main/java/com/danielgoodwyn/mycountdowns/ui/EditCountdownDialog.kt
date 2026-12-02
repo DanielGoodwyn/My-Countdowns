@@ -16,9 +16,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,6 +46,7 @@ fun EditCountdownDialog(
     item: ResetItem?,
     profiles: List<UserProfile>,
     swatches: List<ColorSwatch>,
+    existingTags: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (ResetItem) -> Unit,
     onDelete: ((ResetItem) -> Unit)? = null,
@@ -52,6 +56,8 @@ fun EditCountdownDialog(
     val context = LocalContext.current
     var name by remember { mutableStateOf(item?.name ?: "") }
     var url by remember { mutableStateOf(item?.url ?: "") }
+    var selectedTags by remember { mutableStateOf(item?.tags ?: emptyList()) }
+    var newTagText by remember { mutableStateOf("") }
     var hexColor by remember { mutableStateOf(item?.hexColor ?: "#2196F3") }
     var selectedProfileId by remember { mutableStateOf(item?.profileId ?: profiles.firstOrNull()?.appName ?: "") }
     var imageDataBase64 by remember { mutableStateOf(item?.imageDataBase64) }
@@ -128,7 +134,12 @@ fun EditCountdownDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (item == null) "New Countdown" else "Edit Countdown") },
         text = {
-            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 
                 // Image Picker
                 Box(
@@ -179,6 +190,77 @@ fun EditCountdownDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                // Tags Section
+                Text("Tags", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                if (selectedTags.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(selectedTags) { tag ->
+                            InputChip(
+                                selected = true,
+                                onClick = { selectedTags = selectedTags.filterNot { it == tag } },
+                                label = { Text(tag, fontSize = 12.sp) },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Remove $tag",
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newTagText,
+                        onValueChange = { newTagText = it },
+                        label = { Text("New tag") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            val trimmed = newTagText.trim()
+                            if (trimmed.isNotEmpty() && selectedTags.none { it.equals(trimmed, ignoreCase = true) }) {
+                                selectedTags = selectedTags + trimmed
+                            }
+                            newTagText = ""
+                        },
+                        enabled = newTagText.isNotBlank()
+                    ) {
+                        Text("Add")
+                    }
+                }
+                val availableExistingTags = existingTags.filter { tag ->
+                    selectedTags.none { it.equals(tag, ignoreCase = true) }
+                }
+                if (availableExistingTags.isNotEmpty()) {
+                    Text("Existing Tags", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(availableExistingTags) { tag ->
+                            AssistChip(
+                                onClick = {
+                                    if (selectedTags.none { it.equals(tag, ignoreCase = true) }) {
+                                        selectedTags = selectedTags + tag
+                                    }
+                                },
+                                label = { Text(tag, fontSize = 12.sp) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
                 
                 TimeEditor(
                     resetTime = resetTime,
@@ -309,7 +391,8 @@ fun EditCountdownDialog(
                         imageDataBase64 = imageDataBase64,
                         orderIndex = item?.orderIndex ?: 0,
                         profileId = selectedProfileId,
-                        url = finalUrl
+                        url = finalUrl,
+                        tags = selectedTags
                     )
                     onSave(newItem)
                 },

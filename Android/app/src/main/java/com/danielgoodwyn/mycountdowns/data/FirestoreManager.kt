@@ -78,6 +78,10 @@ class FirestoreManager private constructor(private val context: Context) {
                         
                         android.util.Log.d("FirestoreManager", "Received doc: ${doc.id} with data: $data")
                         
+                        val rawTags = (data["tags"] as? List<*>)
+                            ?.mapNotNull { (it as? String)?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                            ?: emptyList()
+
                         val item = ResetItem(
                             id = doc.id,
                             name = data["name"] as? String ?: "",
@@ -86,7 +90,8 @@ class FirestoreManager private constructor(private val context: Context) {
                             imageDataBase64 = data["imageDataBase64"] as? String,
                             orderIndex = (data["orderIndex"] as? Number)?.toInt() ?: 0,
                             profileId = profile.appName,
-                            url = data["url"] as? String
+                            url = data["url"] as? String,
+                            tags = rawTags
                         )
                         currentItems.add(item)
                         com.danielgoodwyn.mycountdowns.notifications.NotificationScheduler.schedule(context, item)
@@ -113,7 +118,8 @@ class FirestoreManager private constructor(private val context: Context) {
             "name" to item.name,
             "hexColor" to item.hexColor,
             "resetTime" to item.resetTime,
-            "orderIndex" to item.orderIndex
+            "orderIndex" to item.orderIndex,
+            "tags" to item.tags
         )
         item.imageDataBase64?.let {
             data["imageDataBase64"] = it

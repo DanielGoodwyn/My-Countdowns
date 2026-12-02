@@ -30,17 +30,62 @@ struct ContentView: View {
     @State private var isShowingColorPicker = false
     @State private var profileToChangeColor: String? = nil
     @State private var tempColor: Color = .black
+    
+    @State private var isShowingSearch = false
+    @State private var searchText = ""
+    @FocusState private var isSearchFieldFocused: Bool
+    @State private var selectedTagFilters: Set<String> = []
+
+    var visibleProfileItems: [ResetItem] {
+        items.filter { item in
+            let pid = item.profileId ?? "[DEFAULT]"
+            if let profile = profileManager.profiles.first(where: { $0.appName == pid }) {
+                return !profileManager.isProfileHidden(uid: profile.uid)
+            }
+            return true
+        }
+    }
+    
+    var availableTags: [String] {
+        var tagSet = selectedTagFilters
+        for item in visibleProfileItems {
+            for tag in item.tagList {
+                let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    tagSet.insert(trimmed)
+                }
+            }
+        }
+        return tagSet.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
 
     var sortedItems: [ResetItem] {
+        var filtered = visibleProfileItems
+        
+        if !selectedTagFilters.isEmpty {
+            filtered = filtered.filter { item in
+                item.tagList.contains { selectedTagFilters.contains($0) }
+            }
+        }
+        
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedQuery.isEmpty {
+            filtered = filtered.filter { item in
+                item.name.localizedCaseInsensitiveContains(trimmedQuery) ||
+                (item.url?.localizedCaseInsensitiveContains(trimmedQuery) ?? false) ||
+                item.tagList.contains { $0.localizedCaseInsensitiveContains(trimmedQuery) }
+            }
+        }
+        
         switch sortOption {
         case .soonestAsc:
-            return items.sorted { $0.resetTime < $1.resetTime }
+            return filtered.sorted { $0.resetTime < $1.resetTime }
         case .soonestDesc:
-            return items.sorted { $0.resetTime > $1.resetTime }
+            return filtered.sorted { $0.resetTime > $1.resetTime }
         case .alphabetical:
-            return items.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            return filtered.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         case .custom:
-            return items.sorted { ($0.orderIndex ?? 0) < ($1.orderIndex ?? 0) }
+            return filtered.sorted { ($0.orderIndex ?? 0) < ($1.orderIndex ?? 0) }
         }
     }
 
@@ -59,6 +104,37 @@ struct ContentView: View {
                 Color(UIColor.systemGroupedBackground).ignoresSafeArea()
                 
                 VStack(spacing: 0) {
+                    if isShowingSearch {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundColor(.secondary)
+                            TextField("Search countdowns by name, tag, or link…", text: $searchText)
+                                .textFieldStyle(.plain)
+                                .focused($isSearchFieldFocused)
+                                .autocorrectionDisabled()
+                            Button(action: {
+                                if !searchText.isEmpty {
+                                    searchText = ""
+                                } else {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        isShowingSearch = false
+                                        isSearchFieldFocused = false
+                                    }
+                                }
+                            }) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(UIColor.secondarySystemGroupedBackground))
+                        .cornerRadius(10)
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                    }
+                    
                     Picker("Sort By", selection: $sortOption) {
                         Text("Soonest").tag(SortOption.soonestAsc)
                         Text("Latest").tag(SortOption.soonestDesc)
@@ -69,82 +145,162 @@ struct ContentView: View {
                     .padding(.horizontal)
                     .padding(.top, 8)
                     
+                    // Tag filter bar near sort options
+                    if !profileManager.profiles.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "tag")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                
+                                Button(action: {
+                                    selectedTagFilters.removeAll()
+                                }) {
+                                    Text("All")
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(selectedTagFilters.isEmpty ? Color.blue : Color(UIColor.tertiarySystemGroupedBackground))
+                                        .foregroundColor(selectedTagFilters.isEmpty ? .white : .primary)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                
+                                if availableTags.isEmpty {
+                                    Text("No tags yet")
+                                        .font(.caption)
+                                        .foregroundColor(.secondary)
+                                        .italic()
+                                } else {
+                                    ForEach(availableTags, id: \.self) { tag in
+                                        let isSelected = selectedTagFilters.contains(tag)
+                                        Button(action: {
+                                            if isSelected {
+                                                selectedTagFilters.remove(tag)
+                                            } else {
+                                                selectedTagFilters.insert(tag)
+                                            }
+                                        }) {
+                                            Text(tag)
+                                                .font(.caption)
+                                                .fontWeight(.medium)
+                                                .padding(.horizontal, 10)
+                                                .padding(.vertical, 5)
+                                                .background(isSelected ? Color.blue : Color(UIColor.tertiarySystemGroupedBackground))
+                                                .foregroundColor(isSelected ? .white : .primary)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal)
+                            .padding(.top, 8)
+                        }
+                    }
+                    
                     if !profileManager.profiles.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack {
                                 ForEach(profileManager.profiles) { profile in
-                                    Menu {
+                                    let isHidden = profileManager.isProfileHidden(uid: profile.uid)
+                                    HStack(spacing: 6) {
                                         Button(action: {
-                                            if let appName = profile.appName as String? {
-                                                profileToChangePhoto = appName
-                                                isShowingFileImporter = true
-                                            }
+                                            profileManager.toggleProfileVisibility(uid: profile.uid)
                                         }) {
-                                            Label("Change Photo from File…", systemImage: "folder")
-                                        }
-                                        Button(action: {
-                                            if let appName = profile.appName as String? {
-                                                profileToChangePhoto = appName
-                                                isShowingPhotoPicker = true
-                                            }
-                                        }) {
-                                            Label("Change Photo from Photos…", systemImage: "photo.on.rectangle")
-                                        }
-                                        Button(action: {
-                                            if let appName = profile.appName as String? {
-                                                profileToChangeColor = appName
-                                                if let hex = profile.ringColor, let c = Color(hex: hex) {
-                                                    tempColor = c
-                                                } else {
-                                                    tempColor = .black
-                                                }
-                                                isShowingColorPicker = true
-                                            }
-                                        }) {
-                                            Label("Change Color", systemImage: "paintbrush")
-                                        }
-                                        Button(role: .destructive, action: {
-                                            if let appName = profile.appName as String? {
-                                                MultiProfileManager.shared.logout(appName: appName)
-                                            }
-                                        }) {
-                                            Label("Log Out", systemImage: "rectangle.portrait.and.arrow.right")
-                                        }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if let customPhoto = profile.customPhotoBase64, let data = Data(base64Encoded: customPhoto), let uiImage = UIImage(data: data) {
-                                                Image(uiImage: uiImage)
-                                                    .resizable()
-                                                    .scaledToFill()
-                                                    .frame(width: 20, height: 20)
+                                            Group {
+                                                if let customPhoto = profile.customPhotoBase64, let data = Data(base64Encoded: customPhoto), let uiImage = UIImage(data: data) {
+                                                    Image(uiImage: uiImage)
+                                                        .resizable()
+                                                        .scaledToFill()
+                                                        .frame(width: 22, height: 22)
+                                                        .clipShape(Circle())
+                                                        .overlay(profileRingOverlay(for: profile))
+                                                } else if let photoURL = profile.photoURL {
+                                                    AsyncImage(url: photoURL) { image in
+                                                        image.resizable()
+                                                    } placeholder: {
+                                                        Circle().fill(Color.gray.opacity(0.3))
+                                                    }
+                                                    .frame(width: 22, height: 22)
                                                     .clipShape(Circle())
                                                     .overlay(profileRingOverlay(for: profile))
-                                            } else if let photoURL = profile.photoURL {
-                                                AsyncImage(url: photoURL) { image in
-                                                    image.resizable()
-                                                } placeholder: {
-                                                    Circle().fill(Color.gray.opacity(0.3))
+                                                } else {
+                                                    Circle()
+                                                        .fill(Color.blue)
+                                                        .frame(width: 22, height: 22)
+                                                        .overlay(Text(String(profile.email.prefix(1)).uppercased()).font(.caption2).foregroundColor(.white))
+                                                        .overlay(profileRingOverlay(for: profile))
                                                 }
-                                                .frame(width: 20, height: 20)
-                                                .clipShape(Circle())
-                                                .overlay(profileRingOverlay(for: profile))
-                                            } else {
-                                                Circle()
-                                                    .fill(Color.blue)
-                                                    .frame(width: 20, height: 20)
-                                                    .overlay(Text(String(profile.email.prefix(1)).uppercased()).font(.caption2).foregroundColor(.white))
-                                                    .overlay(profileRingOverlay(for: profile))
                                             }
-                                            
-                                            Text(profile.email)
-                                                .font(.caption)
-                                                .foregroundColor(.primary)
+                                            .opacity(isHidden ? 0.5 : 1.0)
                                         }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(Color(UIColor.tertiarySystemGroupedBackground))
-                                        .cornerRadius(12)
+                                        .buttonStyle(.plain)
+                                        .help(isHidden ? "Show countdowns for \(profile.email)" : "Hide countdowns for \(profile.email)")
+                                        
+                                        Menu {
+                                            Button(action: {
+                                                profileManager.toggleProfileVisibility(uid: profile.uid)
+                                            }) {
+                                                Label(
+                                                    isHidden ? "Show Countdowns" : "Hide Countdowns",
+                                                    systemImage: isHidden ? "eye" : "eye.slash"
+                                                )
+                                            }
+                                            Divider()
+                                            Button(action: {
+                                                if let appName = profile.appName as String? {
+                                                    profileToChangePhoto = appName
+                                                    isShowingFileImporter = true
+                                                }
+                                            }) {
+                                                Label("Change Photo from File…", systemImage: "folder")
+                                            }
+                                            Button(action: {
+                                                if let appName = profile.appName as String? {
+                                                    profileToChangePhoto = appName
+                                                    isShowingPhotoPicker = true
+                                                }
+                                            }) {
+                                                Label("Change Photo from Photos…", systemImage: "photo.on.rectangle")
+                                            }
+                                            Button(action: {
+                                                if let appName = profile.appName as String? {
+                                                    profileToChangeColor = appName
+                                                    if let hex = profile.ringColor, let c = Color(hex: hex) {
+                                                        tempColor = c
+                                                    } else {
+                                                        tempColor = .black
+                                                    }
+                                                    isShowingColorPicker = true
+                                                }
+                                            }) {
+                                                Label("Change Color", systemImage: "paintbrush")
+                                            }
+                                            Divider()
+                                            Button(role: .destructive, action: {
+                                                if let appName = profile.appName as String? {
+                                                    MultiProfileManager.shared.logout(appName: appName)
+                                                }
+                                            }) {
+                                                Label("Log Out", systemImage: "rectangle.portrait.and.arrow.right")
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text(profile.email)
+                                                    .font(.caption)
+                                                    .foregroundColor(isHidden ? .secondary : .primary)
+                                                Image(systemName: "chevron.down")
+                                                    .font(.system(size: 9))
+                                                    .foregroundColor(.secondary)
+                                            }
+                                        }
                                     }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color(UIColor.tertiarySystemGroupedBackground))
+                                    .cornerRadius(12)
                                 }
                                 
                                 Button(action: { isAddingProfile = true }) {
@@ -189,6 +345,22 @@ struct ContentView: View {
                             }
                             .padding(.horizontal, 40)
                             .padding(.top, 10)
+                            Spacer()
+                        }
+                    } else if sortedItems.isEmpty && (!searchText.isEmpty || !selectedTagFilters.isEmpty || !items.isEmpty) {
+                        VStack(spacing: 12) {
+                            Spacer()
+                            Image(systemName: "line.3.horizontal.decrease.circle")
+                                .font(.system(size: 40))
+                                .foregroundColor(.secondary)
+                            Text("No countdowns match your current filters.")
+                                .foregroundColor(.secondary)
+                            if !searchText.isEmpty || !selectedTagFilters.isEmpty {
+                                Button("Clear Search & Tag Filters") {
+                                    searchText = ""
+                                    selectedTagFilters.removeAll()
+                                }
+                            }
                             Spacer()
                         }
                     } else {
@@ -239,11 +411,28 @@ struct ContentView: View {
                     }
                 }
 
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if !profileManager.profiles.isEmpty {
+                        Button(action: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isShowingSearch.toggle()
+                                if isShowingSearch {
+                                    isSearchFieldFocused = true
+                                } else {
+                                    searchText = ""
+                                    isSearchFieldFocused = false
+                                }
+                            }
+                        }) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundColor(isShowingSearch || !searchText.isEmpty ? .blue : nil)
+                        }
+                        .help("Search Countdowns")
+                        
                         Button(action: { isShowingAdd = true }) {
                             Label("Add Item", systemImage: "plus")
                         }
+                        .help("Add Countdown")
                     }
                 }
             }
@@ -432,6 +621,26 @@ struct ResetItemRow: View {
                             .font(.subheadline)
                             .fontWeight(.medium)
                             .foregroundColor(item.resetTime > Date() ? .primary : .red)
+                        
+                        if !item.tagList.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 4) {
+                                    ForEach(item.tagList, id: \.self) { tag in
+                                        HStack(spacing: 2) {
+                                            Image(systemName: "tag.fill")
+                                                .font(.system(size: 8))
+                                            Text(tag)
+                                                .font(.caption2)
+                                                .fontWeight(.medium)
+                                        }
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.primary.opacity(0.1))
+                                        .clipShape(Capsule())
+                                    }
+                                }
+                            }
+                        }
                     }
                     Spacer()
                 }

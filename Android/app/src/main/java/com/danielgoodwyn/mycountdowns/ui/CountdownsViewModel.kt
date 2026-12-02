@@ -21,6 +21,7 @@ class CountdownsViewModel(application: Application) : AndroidViewModel(applicati
     private val firestoreManager = FirestoreManager.getInstance(application)
 
     val profiles: StateFlow<List<UserProfile>> = multiProfileManager.profiles
+    val hiddenProfileUids: StateFlow<Set<String>> = multiProfileManager.hiddenProfileUids
     
     val sortOption: StateFlow<String> = firestoreManager.sortOption
     
@@ -45,6 +46,10 @@ class CountdownsViewModel(application: Application) : AndroidViewModel(applicati
     
     fun logout(appName: String) {
         multiProfileManager.logout(appName)
+    }
+
+    fun toggleProfileVisibility(uid: String) {
+        multiProfileManager.toggleProfileVisibility(uid)
     }
     
     fun saveItem(item: ResetItem) {
